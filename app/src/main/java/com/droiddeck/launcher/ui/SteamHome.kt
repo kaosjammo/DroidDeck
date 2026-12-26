@@ -1,5 +1,9 @@
 package com.droiddeck.launcher.ui
 
+import android.view.KeyEvent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.droiddeck.launcher.R
@@ -238,12 +242,25 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 modifier = Modifier.testTag("play-steam"), onClick = { a.onQueuePlaySteam(); ChildProcessSetup.request?.invoke() ?: a.onShowPhantomGate() },
             ) else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val hibernated = s.frozenSessions.firstOrNull { it.auto }
+                val playFocus = remember { FocusRequester() }
                 if (hibernated != null) PrimaryButton(
                     stringResource(R.string.frozen_thaw_game, hibernated.name), enabled = !s.busy && !s.sessionRunning, main = true, large = true,
-                    icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-hibernated"), onClick = { a.onThawSlot(hibernated.id) },
+                    icon = Icons.Outlined.Restore,
+                    modifier = Modifier.testTag("thaw-hibernated").onKeyEvent { e ->
+                        val k = e.nativeKeyEvent
+                        if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || s.busy) false
+                        else {
+                            if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) runCatching { playFocus.requestFocus() }
+                            true
+                        }
+                    },
+                    onClick = { a.onThawSlot(hibernated.id) },
                 )
                 CompositionLocalProvider(LocalRingBeckon provides (hibernated == null)) {
-                    PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = hibernated == null, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)
+                    PrimaryButton(
+                        stringResource(R.string.games_play_steam), enabled = !s.busy, main = hibernated == null, large = true,
+                        icon = Icons.Filled.PlayArrow, modifier = Modifier.focusRequester(playFocus).testTag("play-steam"), onClick = click,
+                    )
                 }
             }
         },

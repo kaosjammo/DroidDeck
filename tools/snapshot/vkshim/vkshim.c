@@ -4314,16 +4314,20 @@ static int restore(int alone) {
       struct obj_state *placed = is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) && r->made[0].live ? state_get(r->made[0].handle, 0) : NULL;
       VkImportMemoryFdInfoKHR again = {0};
       if (placed && !alone) shared_drop(placed);
+      int shared_fd = placed && placed->shared_fd ? placed->shared_fd - 1 : -1;
       int same = placed && shared_again(r, placed, &again);
+      if (!same) shared_fd = -1;
       int imported = same ? 1 : is_type(r, VK_OBJECT_TYPE_DEVICE_MEMORY) ? reimport(r) : 0;
       if (placed && placed->in_place && place_clear(placed, alone) != 0) {
         shim_log("restore: the place of memory %llx was not cleared", (unsigned long long)r->made[0].handle);
+        if (shared_fd >= 0) close(shared_fd);
         failures++;
         break;
       }
       int made = imported < 0 ? -1 : replay_create(r);
       if (again.sType) ((VkMemoryAllocateInfo *)((struct rec_vkAllocateMemory *)r)->pAllocateInfo)->pNext = again.pNext;
       if (made != 0) {
+        if (shared_fd >= 0) close(shared_fd);
         failures++;
         break;
       }
@@ -4356,6 +4360,8 @@ static int restore(int alone) {
     }
   }
   libraries_drop();
+  for (size_t i = 0; i < scap; i++)
+    if (stab[i].handle) shared_drop(&stab[i].st);
   // descriptor writes and command buffers once every object exists
   if (!failures) {
     updates_prune();

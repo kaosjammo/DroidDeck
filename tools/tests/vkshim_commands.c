@@ -2002,6 +2002,42 @@ static void a_taken_place_is_left_alone(void) {
   assert(*taken_place == 5);
 }
 
+static VkResult fail_alloc_memory(VkDevice dev, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a, VkDeviceMemory *out) {
+  (void)dev;
+  (void)info;
+  (void)a;
+  (void)out;
+  return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+static void a_failed_restore_drops_shared_memory_fds(void) {
+  replacement = memfd_create("shared-fail", MFD_CLOEXEC);
+  struct stat sb;
+  assert(replacement >= 0 && !fstat(replacement, &sb));
+  uint64_t key = dmabuf_identity((uint64_t)sb.st_ino);
+  replay_supported = 0;
+  address_driver();
+  down.vkGetMemoryFdKHR = memory_fd;
+  VkDevice dev = make_device(0, 0);
+  VkExportMemoryAllocateInfo shared = {.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+                                       .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
+  VkDeviceMemory first = make_buffer(dev, 0, 4096, &shared);
+  VkDeviceMemory second = make_buffer(dev, 0, 4096, &shared);
+  struct obj_state *s1 = state_get((uintptr_t)first, 1);
+  struct obj_state *s2 = state_get((uintptr_t)second, 1);
+  s1->export_ino = key;
+  s2->export_ino = key;
+  assert(!checkpoint());
+  int fd1 = s1->shared_fd - 1;
+  int fd2 = s2->shared_fd - 1;
+  assert(fd1 >= 0 && fd2 >= 0 && fcntl(fd1, F_GETFD) >= 0 && fcntl(fd2, F_GETFD) >= 0);
+  down.vkAllocateMemory = fail_alloc_memory;
+  assert(restore(1) != 0);
+  assert(!s1->shared_fd && !s2->shared_fd);
+  assert(fcntl(fd1, F_GETFD) < 0 && fcntl(fd2, F_GETFD) < 0);
+  close(replacement);
+}
+
 static void apart(void (*run)(void)) {
   pid_t child = fork();
   assert(child >= 0);
@@ -2785,6 +2821,7 @@ int main(void) {
   queue_replay(1);
   shared_memory();
   apart(a_cancelled_save_keeps_shared_memory);
+  apart(a_failed_restore_drops_shared_memory_fds);
   swapchain_replay(0);
   swapchain_replay(1);
   pipelines_outlive_modules();
