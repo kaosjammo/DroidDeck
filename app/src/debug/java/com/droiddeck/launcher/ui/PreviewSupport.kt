@@ -53,6 +53,8 @@ internal fun sampleState(
     frozen: androidx.compose.ui.graphics.ImageBitmap? = null,
     storesSort: String = com.droiddeck.launcher.session.SessionPrefs.STORES_SORTS.first(),
     pageKey: String? = null,
+    adbPaired: Boolean = false,
+    clearCachedApps: Boolean = false,
     offlineAccount: String? = null,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
@@ -63,6 +65,7 @@ internal fun sampleState(
         FrozenEntry("slot-2", "Steam", System.currentTimeMillis() - 80 * 60_000, 1_200_000_000L, null),
     ) else emptyList(),
     sessionSnapshots = frozen != null, storesSort = storesSort, pageKey = pageKey,
+    adbPaired = adbPaired, clearCachedApps = clearCachedApps,
 )
 
 internal val sampleActions: FrontEndActions = FrontEndActions(

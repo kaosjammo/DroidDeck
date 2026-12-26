@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInParent
@@ -188,7 +189,6 @@ internal fun LiftHero(
     rows: @Composable (tab: String) -> Unit,
     modifier: Modifier = Modifier,
     downOpens: Boolean = true,
-    downStays: () -> Boolean = { false },
     onOpenChange: (Boolean) -> Unit = {},
     start: Dp = 44.dp,
     bottom: Dp = 44.dp,
@@ -596,9 +596,9 @@ internal fun LiftHero(
                         playFocused = it.hasFocus
                     }
                     .hoverable(playSrc)
-                    .onPreviewKeyEvent { e ->
+                    .onKeyEvent { e ->
                         val k = e.nativeKeyEvent
-                        if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || downStays()) false
+                        if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) false
                         else {
                             if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) {
                                 if (open) runCatching { chipFocus[tab].requestFocus() }
