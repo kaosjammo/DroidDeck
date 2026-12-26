@@ -184,7 +184,7 @@ fun ComponentsPage(
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
     val openComp = (if (comp == "fex") FEX_TAB else comp).takeIf { it in COMPONENT_LINES }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !LocalRailPage.current, onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
@@ -246,10 +246,12 @@ fun ComponentsPage(
                     ComponentsManager.gameComponents(ctx, game.profileKey),
                 )
             }
+            val current = withContext(Dispatchers.IO) { GameEnvironmentStore.read(ctx) }
             if (profileLoadGeneration == generation && selectedGameKey == game.profileKey) {
                 gameProtonChoice = choice
                 gameProtonId = id
                 gameComponents = components
+                environment = current
             }
         } catch (error: CancellationException) {
             throw error
@@ -466,9 +468,11 @@ fun ComponentsPage(
 
     val checked = if (catalogAt > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(catalogAt * 1000)) else stringResource(R.string.comp_never)
     val firstRow = remember { FocusRequester() }
-    LaunchedEffect(requestInitialFocus) {
+    LaunchedEffect(requestInitialFocus, ComponentsEntry.asks) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        val returns = ComponentsEntry.returns
         delay(Motion.ms(200).toLong())
+        if (ComponentsEntry.returns != returns) return@LaunchedEffect
         focusSoon { tabFocus.getValue(tab) }
     }
     var pageFocused by remember { mutableStateOf(false) }
@@ -656,14 +660,17 @@ fun ComponentsPage(
         }
     }
     val actions: @Composable (String) -> Unit = { l ->
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             when (l) {
                 PROTON_TAB -> {
                     val idle = protons.busyId == null && protons.runtimeReady && !protons.sessionRunning
                     for (row in protons.rows.filter { it.installedAll.size > 1 }) {
                         val key = "older:${row.id}"
                         val older = row.installedAll.dropLast(1)
-                        Box(Modifier.trackRow(key, rowsAt)) {
+                        Box(Modifier.align(Alignment.CenterVertically).trackRow(key, rowsAt)) {
                             FocusText(stringResource(R.string.proton_remove_older, row.name), if (idle) pal.signal else colors.onSurfaceVariant) {
                                 if (!idle) return@FocusText
                                 ask(key, false, ctx.getString(R.string.proton_remove_older, row.name) + "?",
@@ -677,14 +684,14 @@ fun ComponentsPage(
                     val managedDxvk = ComponentsManager.runtimeManaged(l, gpu.systemPowerVr)
                     SmallButton(
                         stringResource(R.string.comp_import_wcp), onClick = onImport,
-                        modifier = if (managedDxvk) Modifier.focusRequester(firstRow) else Modifier,
+                        modifier = Modifier.align(Alignment.CenterVertically).let { if (managedDxvk) it.focusRequester(firstRow) else it },
                     )
                     val st = compState(l)
                     val p = view?.proton
                     val build = p?.let { ComponentsManager.safeName(it.version) }
                     if (st != null && p != null && st.activeFile != null && view.originals.any { it.comp == l && it.protonVersion == build }) {
                         val label = ComponentsManager.LABEL[l] ?: l
-                        Box(Modifier.trackRow("restore:$l", rowsAt)) {
+                        Box(Modifier.align(Alignment.CenterVertically).trackRow("restore:$l", rowsAt)) {
                             if (managedDxvk) SmallButton(stringResource(R.string.comp_restore_original), enabled = false) {}
                             else FocusText(stringResource(R.string.comp_restore_original), pal.signal) {
                                 ask("restore:$l", false, ctx.getString(R.string.comp_restore_title, label), ctx.getString(R.string.comp_restore_original_body, p.name, label), ctx.getString(R.string.common_restore), false, ctx.getString(R.string.comp_restore_original)) {
@@ -1195,7 +1202,7 @@ fun ComponentsPage(
             selectedGame.gameFiles,
             winOpen,
             compat = selectedGame.protonPrefix,
-            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED },
+            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED && selectedGame.library != Library.STEAM_SHORTCUT },
             game = selectedGame,
         ) {
             winComponentsOpen = null
@@ -1861,4 +1868,9 @@ private fun gpuCardValue(gpu: GpuDriversState, auto: String): String {
             ?: if (gpu.display.name == gpu.runtime.name) gpu.display.name else stringResource(R.string.gpu_summary_mix, gpu.display.name, gpu.runtime.name)
     }
     return if (gpu.display.pending) stringResource(R.string.gpu_summary_restart, value) else value
+}
+
+internal object ComponentsEntry {
+    var asks by androidx.compose.runtime.mutableIntStateOf(0)
+    var returns = 0
 }

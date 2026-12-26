@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
@@ -70,6 +71,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.shape.CircleShape
@@ -211,6 +213,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "agent" -> R.string.rail_agent to Icons.Filled.Terminal
     "android-apps" -> R.string.rail_apps to Icons.Filled.Apps
     "setup" -> R.string.rail_setup to Icons.Filled.Settings
+    "files" -> R.string.fm_rail_title to Icons.Filled.Folder
     "storage" -> R.string.rail_storage to Icons.Filled.SdStorage
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
@@ -293,11 +296,11 @@ private fun RailItem(
     )
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "railScale")
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(current) { if (current) bringIntoView.bringIntoView() }
+    LaunchedEffect(current) { if (current) bringIntoView.scrollIntoView() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)) else Modifier)
+            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)).frontFocusAttach(frontFocus, FrontFocusSlot.RAIL, key) else Modifier)
             .testTag("rail-$key")
             .then(place(key))
             .landingPop(Hops.railLanded[key] ?: 0)

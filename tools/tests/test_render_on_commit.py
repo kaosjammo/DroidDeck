@@ -38,6 +38,7 @@ static int64_t g_refresh_ns = 16666667;
 volatile int g_render_on_commit = 1;
 volatile int g_release_unpaced = 1;
 volatile int g_fps_limit;
+atomic_int g_tick_mhz;
 static int64_t g_scene_due_ns;
 static atomic_int g_stream_on;
 static struct { unsigned ticks, ticks_late_2ms, commit_renders; int64_t tick_late_ns, tick_late_max_ns; } g_pace;
@@ -50,8 +51,13 @@ static struct wl_event_source *wl_event_loop_add_idle(void *loop, void (*func)(v
 static struct wl_event_source *wl_event_loop_add_timer(void *loop, int (*func)(void *), void *data) { return &timer_source; }
 static int wl_event_source_timer_update(struct wl_event_source *source, int ms) { timers_armed++; return 0; }
 static int vkp_framegen_active(void) { return framegen; }
+static int vkp_framegen_armed(void) { return framegen; }
 static int vkp_apply_window_request(void) { return window_requests; }
 static void vkp_retry_backdrop(int64_t now) {}
+static int parked, idle_ticks, retry_pending;
+static int vkp_backdrop_pending(void) { return retry_pending; }
+static int droiddeck_vsync_wake(void) { int resumed = parked; parked = 0; return resumed; }
+static void droiddeck_vsync_idle_tick(void) { idle_ticks++; }
 static int vkp_effects_sync(void) { return effects_changes; }
 static int vkp_cardboard_pose_changed(void) { return pose_changes; }
 static int g_zero_copy;
@@ -100,6 +106,7 @@ int main(void) {
     g_refresh_ns = refresh;
     tick(t);
     assert(renders == 0);
+    assert(idle_ticks == 1);
 
     /* a new frame is drawn when it arrives */
     arrive(2 * ms);
@@ -327,6 +334,77 @@ int main(void) {
         on_vsync(stamp);
         assert(scene_clock == clock_ns);
     }
+    g_bfi = g_bfi_running = cardboard = framegen = g_stream_on = g_dirty = 0;
+    g_release_unpaced = g_render_on_commit = 1;
+    retry_pending = 1;
+    idle_ticks = 0;
+    tick(clock_ns + refresh);
+    assert(!idle_ticks);
+    retry_pending = 0;
+    tick(clock_ns + refresh);
+    assert(idle_ticks == 1);
+    parked = 1;
+    r0 = renders;
+    arrive(500 * ms);
+    assert(!parked && idle_func);
+    run_idle();
+    assert(renders == r0 + 1);
+
+    /* a limit the ticks already hold to keeps drawing on arrival and holds no scene, though releases stay paced */
+    g_release_unpaced = 0;
+    for (int rate = 0; rate < 4; rate++) {
+        const int tick_mhz[] = { 60000, 59940, 30000, 60000 };
+        const int limit[] = { 60, 60, 30, 90 };
+        g_fps_limit = limit[rate];
+        g_tick_mhz = tick_mhz[rate];
+        g_scene_due_ns = clock_ns + 1000 * ms;
+        tick(clock_ns + 16 * ms);
+        r0 = renders;
+        arrive(2 * ms);
+        run_idle();
+        assert(renders == r0 + 1);
+        arrive(1 * ms);
+        g_tick_held = 0;
+        g_hold_missed_ns = clock_ns + 16 * ms;
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 + 2);
+    }
+
+    /* scenes drawn faster than such a limit leave no deadline behind for a lower one to wait for */
+    g_fps_limit = 60;
+    g_tick_mhz = 60000;
+    for (int i = 0; i < 600; i++) scene_set_due(clock_ns += 8 * ms);
+    g_fps_limit = 30;
+    g_dirty = 1;
+    r0 = renders;
+    tick(clock_ns + 16 * ms);
+    assert(renders == r0 + 1);
+    scene_set_due(clock_ns);
+    assert(g_scene_due_ns > clock_ns && g_scene_due_ns <= clock_ns + 34 * ms);
+
+    /* a limit below the tick rate, an unknown tick rate, streaming and frame generation pace on the tick as before */
+    for (int c = 0; c < 6; c++) {
+        g_fps_limit = c == 0 ? 60 : c == 1 ? 30 : c == 2 ? 58 : 60;
+        g_tick_mhz = c == 0 ? 120000 : c == 3 ? 0 : 60000;
+        atomic_store(&g_stream_on, c == 4);
+        framegen = c == 5;
+        tick(clock_ns + 16 * ms);
+        g_scene_due_ns = clock_ns + 1000 * ms;
+        const int idles_before = idles_added;
+        r0 = renders;
+        arrive(2 * ms);
+        assert(idles_added == idles_before);
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 && g_dirty);
+        g_scene_due_ns = 0;
+        tick(clock_ns + 16 * ms);
+        assert(renders == r0 + 1);
+    }
+    atomic_store(&g_stream_on, 0);
+    framegen = 0;
+    g_fps_limit = 0;
+    g_tick_mhz = 0;
+    g_release_unpaced = 1;
     puts("PASS");
     return 0;
 }
@@ -343,9 +421,9 @@ class RenderOnCommitTest(unittest.TestCase):
         render = extract_function(source, 'render_scene')
         self.assertIn('g_rendered_tick_ns = g_tick_vsync_ns;', render)
         self.assertIn('g_tick_held = 0;', render)
-        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
+        functions = ('nominal_refresh_ns', 'scene_held_for_limit', 'limit_left_to_ticks', 'scene_set_due', 'commit_renders_on', 'tick_takes_scene', 'render_on_commit', 'schedule_render', 'scene_waits_for_game', 'on_commit_idle',
                      'bfi_blocked', 'bfi_update', 'bfi_tick', 'on_vsync')
-        self.assertIn('g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);', render)
+        self.assertIn('scene_set_due(scene_clock_ns);', render)
         harness = PREAMBLE + extract_timer(source, 'scene_next_due') + '\n'
         harness += '\n'.join(extract_function(source, name) for name in functions) + CHECKS
         with tempfile.TemporaryDirectory(prefix='droiddeck-render-on-commit-') as folder:
