@@ -147,12 +147,26 @@ class SteamAppInfoTest {
         for (text in listOf(
             "AppInfo { $common }", "42 { appid 43 $common }", "AppInfo { appid 43 $common }",
             "42 { appid 43 AppID 42 $common }", "42 { appid 42 appid 42 $common }",
+            "42 { $common } 042 { \"common\" { \"controller_support\" \"none\" } }",
             "42 { $common", "42 { $common } }", "42 { $common } trailing \"",
             "42 { $common }" + " ".repeat(2 * 1024 * 1024), "a { ".repeat(100) + "}".repeat(100),
         )) {
             file.writeText(text)
             assertNull(SteamAppInfo.controllerSupport(file, 42))
         }
+    }
+
+    @Test fun truncatedV28TerminatorSuppressesControllerHintWhileKeepingDirectRead() {
+        val file = file()
+        writeV28(file, 17470, "Some Game", "partial")
+        assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, SteamAppInfo.controllerSupport(file, 17470))
+        val withController = file.readBytes()
+        file.writeBytes(withController.copyOf(withController.size - 3))
+        assertNull(SteamAppInfo.controllerSupport(file, 17470))
+        writeV28(file, 17470, "Some Game")
+        val plain = file.readBytes()
+        file.writeBytes(plain.copyOf(plain.size - 3))
+        assertEquals("Some Game", SteamAppInfo.read(file, 17470)!!.name)
     }
 
     @Test fun anAppInTheClientsCacheIsToldApartFromOneMissingFromIt() {

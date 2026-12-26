@@ -254,7 +254,7 @@ object SteamAppInfo {
             for ((key, value) in root) {
                 val id = (key as? String)?.toIntOrNull() ?: continue
                 val app = value as? Map<*, *> ?: continue
-                index.values[id] = controllerOf(app, id)
+                index.values[id] = if (id in index.values) null else controllerOf(app, id)
             }
         }
     }
@@ -298,10 +298,14 @@ object SteamAppInfo {
                 val seen = HashSet<Int>(wanted.size)
                 val rawBodies = LinkedHashMap<Int, ByteArray>()
                 var complete = true
+                var terminated = false
                 try {
                     while (index?.indexed != true && (index != null || seen.size < wanted.size) && reader.pos + 4L <= recordsEnd) {
                         val id = reader.readInt()
-                        if (id == 0) break
+                        if (id == 0) {
+                            terminated = true
+                            break
+                        }
                         if (reader.pos + 4L > recordsEnd) {
                             complete = false
                             break
@@ -331,6 +335,7 @@ object SteamAppInfo {
                     Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
                     complete = false
                 }
+                if (index != null && !index.indexed && !terminated) complete = false
                 if (index != null && complete) {
                     val id = wanted.single()
                     index.offsets[id]?.let { (offset, length) ->
