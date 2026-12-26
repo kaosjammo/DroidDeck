@@ -70,6 +70,12 @@ class SteamAppInfoTest {
         assertNull(SteamAppInfo.controllerSupport(file, 42))
     }
 
+    @Test fun trailingBytesAfterTheRootTerminatorInvalidateTheHint() {
+        val file = file()
+        writeV28(file, 42, "Game", "partial", extra = byteArrayOf(8, 8, 99, 0))
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
+    }
+
     @Test fun binaryRecordMustAgreeWithItsEmbeddedAppId() {
         val file = file()
         writeV28(file, 42, "Other", "full", embedded = 43)

@@ -502,6 +502,7 @@ object SteamAppInfo {
             }
         }
         map("appinfo", 0)
+        require(reader.pos == end)
         return support
     }
 
