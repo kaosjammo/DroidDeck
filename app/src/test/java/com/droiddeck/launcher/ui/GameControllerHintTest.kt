@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
@@ -73,6 +74,25 @@ class GameControllerHintTest {
 
     @Test fun nonSteamGamesSkipLookup() {
         expectNoHint(game = Library.SteamGame(42, "Game", null, Library.ADDED, source = "gog"))
+    }
+
+    @Test fun mountedStatusLineTracksAddedReplacedAndClearedControls() {
+        val file = SteamAppInfo.appinfoFile(ctx)
+        file.parentFile!!.mkdirs()
+        file.writeText("42 { common { controller_support partial } }")
+        compose.setContent { DroidDeckTheme { GameStatusLine(steam.source, steam, null, null, null, false) } }
+        fun visible(expected: Boolean) = compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(partial).fetchSemanticsNodes().isNotEmpty() == expected
+        }
+        visible(true)
+        InputLibraries.update(ctx) { it.withGameProfile("42", steam.name, InputProfile.DESKTOP) }
+        visible(false)
+        InputLibraries.update(ctx) { it.resetGame("42").withGameProfile("43", "Other", InputProfile.DESKTOP) }
+        visible(true)
+        InputLibraries.update(ctx) { it.withGameControl(false, "42", steam.name, InputControl.A, InputAction.Disabled) }
+        visible(false)
+        InputLibraries.update(ctx) { it.resetGame("42") }
+        visible(true)
     }
 
     @Test fun pinnedProfileSkipsLookup() {

@@ -3,6 +3,7 @@ package com.droiddeck.launcher.ui
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import android.content.Context
+import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
@@ -375,7 +376,7 @@ internal fun SourceBadge(source: String) {
 }
 
 @Composable
-private fun GameStatusLine(
+internal fun GameStatusLine(
     source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?, sessionRunning: Boolean,
 ) {
     val ctx = LocalContext.current
@@ -394,8 +395,17 @@ private fun GameStatusLine(
     }
     val size = if (folder != null && (installed != null || game != null)) diskSize(installed, folder) else catalogSize(item).takeIf { it > 0 }
     val where = state.filter { it.isNotBlank() }.joinToString(" · ").replaceFirstChar { it.uppercase() }
-    val controller = if (game != null) key(game.appId, game.library, source, sessionRunning) {
-        produceState<ControllerSupport?>(null) {
+    val controller = if (game != null && Library.fromSteamClient(game)) key(game.appId, sessionRunning) {
+        var revision by remember { mutableStateOf(0) }
+        DisposableEffect(ctx) {
+            val prefs = ctx.getSharedPreferences("input-profiles", Context.MODE_PRIVATE)
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == "library") revision++
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        produceState<ControllerSupport?>(null, revision) {
             value = withContext(Dispatchers.IO) {
                 runCatching { gameControllerHint(ctx, game) }.getOrNull()
             }

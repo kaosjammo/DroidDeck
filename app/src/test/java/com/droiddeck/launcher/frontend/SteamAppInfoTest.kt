@@ -26,7 +26,7 @@ class SteamAppInfoTest {
 
     private fun writeV28(
         file: File, appId: Int, name: String, controller: String? = null, embedded: Int? = null,
-        duplicate: Pair<String, Int>? = null,
+        duplicate: Pair<String, Int>? = null, extra: ByteArray = byteArrayOf(),
     ) {
         val kv = ByteArrayOutputStream().apply {
             fun cstring(s: String) { write(s.toByteArray()); write(0) }
@@ -42,7 +42,7 @@ class SteamAppInfoTest {
             if (controller != null) {
                 write(0x01); cstring("Controller_Support"); cstring(controller)
             }
-            write(0x08); write(0x08); write(0x08)
+            write(0x08); write(extra); write(0x08); write(0x08)
         }.toByteArray()
         val body = ByteArray(60) + kv
         val out = le(8 + 8 + body.size + 4).putInt(0x07564428).putInt(1).putInt(appId).putInt(body.size).put(body).putInt(0)
@@ -87,6 +87,47 @@ class SteamAppInfoTest {
                 assertNull(SteamAppInfo.controllerSupport(file, 42))
             }
         }
+    }
+
+    @Test fun duplicateRecordsAreAmbiguousRegardlessOfWhichGameIsOpenedFirst() {
+        val file = file()
+        fun record(id: Int, support: String): ByteArray {
+            writeV28(file, id, "Game", support)
+            return file.readBytes().let { it.copyOfRange(8, it.size - 4) }
+        }
+        val records = record(42, "none") + record(43, "partial") + record(42, "full")
+        val bytes = file.readBytes().copyOf(8) + records + ByteArray(4)
+        for (order in listOf(listOf(42, 43), listOf(43, 42))) {
+            val vdf = file().apply { writeBytes(bytes) }
+            for (id in order) {
+                val expected = if (id == 42) null else SteamAppInfo.ControllerSupport.PARTIAL
+                assertEquals(expected, SteamAppInfo.controllerSupport(vdf, id))
+            }
+        }
+    }
+
+    @Test fun skippedSectionsStillRespectRecordBoundariesDepthAndFieldBudget() {
+        val depots = "\u0000depots\u0000".toByteArray()
+        val end = byteArrayOf(8)
+        val field = byteArrayOf(2, 0, 0, 0, 0, 0)
+        fun read(extra: ByteArray) = SteamAppInfo.controllerSupport(file().apply {
+            writeV28(this, 42, "Game", "partial", extra = depots + extra + end)
+        }, 42)
+        assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, read(ByteArray(12_000 * 6) { field[it % 6] }))
+        assertNull(read(byteArrayOf(99, 0)))
+        assertNull(read(byteArrayOf(1, 0, 65)))
+        assertNull(read(ByteArray(65 * 2) + ByteArray(65) { 8 }))
+        assertNull(read(ByteArray(250_000 * 6) { field[it % 6] }))
+    }
+
+    @Test fun bogusStringTableCountIsRejectedBeforeReadingTheTable() {
+        val file = file()
+        WinCompSourcesTest.writeAppinfo(file, 42)
+        val bytes = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        bytes.putInt(bytes.getLong(8).toInt(), Int.MAX_VALUE)
+        file.writeBytes(bytes.array())
+        assertNull(SteamAppInfo.read(file, 42))
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
     }
 
     @Test fun textKeyValuesRequireMatchingAppIdAndWellFormedBoundedInput() {
