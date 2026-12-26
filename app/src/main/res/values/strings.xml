@@ -4754,6 +4754,8 @@
     <string name="library_filter_all_owned">All owned games</string>
     <string name="library_no_installed_matches">No installed games match these filters.</string>
     <string name="library_browse_owned">Browse owned games</string>
+    <string name="game_hint_partial">Partial gamepad support</string>
+    <string name="game_hint_keyboard_mouse">Keyboard and mouse</string>
     <string name="game_tab_about">About</string>
     <string name="game_resources_browser">Opens in your browser</string>
     <string name="game_resource_pcgw" translatable="false">PCGamingWiki</string>

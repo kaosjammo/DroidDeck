@@ -2,6 +2,7 @@ package com.droiddeck.launcher.ui
 
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
@@ -102,6 +103,9 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.frontend.AddedGameEdits
 import com.droiddeck.launcher.frontend.GameRemoval
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.frontend.SteamAppInfo
+import com.droiddeck.launcher.frontend.SteamAppInfo.ControllerSupport
+import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.runtime.CurseForgeApp
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.runtime.WowAddonCatalog
@@ -293,7 +297,7 @@ internal fun GameDetail(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Spacer(Modifier.height(if (narrow) 8.dp else 20.dp))
                     GameTitle(title, game?.logo ?: item?.logoUrl, if (narrow) 30.sp else 40.sp)
-                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location)
+                    GameStatusLine(source, game, item, installed, download?.location ?: failed?.location, s.sessionRunning)
                     if (!failed?.error.isNullOrBlank()) Text(
                         failed!!.error!!, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -371,10 +375,10 @@ internal fun SourceBadge(source: String) {
 }
 
 @Composable
-private fun GameStatusLine(source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?) {
+private fun GameStatusLine(
+    source: String, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?, downloadAt: String?, sessionRunning: Boolean,
+) {
     val ctx = LocalContext.current
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
     val folder = installed?.folder ?: game?.gameFiles
     val passName = item?.includedWith.orEmpty()
     val state = when {
@@ -390,13 +394,41 @@ private fun GameStatusLine(source: String, game: Library.SteamGame?, item: Catal
     }
     val size = if (folder != null && (installed != null || game != null)) diskSize(installed, folder) else catalogSize(item).takeIf { it > 0 }
     val where = state.filter { it.isNotBlank() }.joinToString(" · ").replaceFirstChar { it.uppercase() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-    ) {
+    val controller = if (game != null) key(game.appId, game.library, source, sessionRunning) {
+        produceState<ControllerSupport?>(null) {
+            value = withContext(Dispatchers.IO) {
+                runCatching { gameControllerHint(ctx, game) }.getOrNull()
+            }
+        }.value
+    } else null
+    GameStatusChips(source, where, size, controller)
+}
+
+internal fun gameControllerHint(
+    ctx: Context, game: Library.SteamGame,
+    lookup: () -> ControllerSupport? = { SteamAppInfo.controllerSupport(SteamAppInfo.appinfoFile(ctx), game.appId) },
+): ControllerSupport? {
+    if (!Library.fromSteamClient(game)) return null
+    val inputs = InputLibraries.read(ctx).games
+    for (key in listOf(game.appId.toString(), "game:${game.gameIdString}")) {
+        val own = inputs[key] ?: continue
+        if (own.profile != null || own.controls.isNotEmpty() || own.parts.isNotEmpty()) return null
+    }
+    return lookup()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun GameStatusChips(source: String, where: String, size: Long?, controller: ControllerSupport?) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SourceBadge(source)
         if (where.isNotBlank()) StatusChip(where)
         if (size != null) StatusChip(formatBytes(size))
+        when (controller) {
+            ControllerSupport.PARTIAL -> StatusChip(stringResource(R.string.game_hint_partial))
+            ControllerSupport.NONE -> StatusChip(stringResource(R.string.game_hint_keyboard_mouse))
+            else -> Unit
+        }
     }
 }
 

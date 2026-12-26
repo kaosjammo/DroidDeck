@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.SoftReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -24,6 +25,8 @@ object SteamAppInfo {
     private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
     private const val MAX_STRING_TABLE_BYTES = 128L * 1024 * 1024
     const val SHARED_APP = "228980"
+
+    enum class ControllerSupport { FULL, PARTIAL, NONE }
 
     class Info(val name: String, val sharedDepots: List<String>)
 
@@ -203,6 +206,58 @@ object SteamAppInfo {
 
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
+    private class ControllerIndex(val stamp: FileStamp) {
+        val offsets = HashMap<Int, Pair<Long, Int>>()
+        val values = HashMap<Int, ControllerSupport?>()
+        var table: SoftReference<StringTable>? = null
+        var indexed = false
+    }
+
+    private var controllerIndex: ControllerIndex? = null
+
+    @Synchronized
+    internal fun controllerSupport(file: File, appId: Int): ControllerSupport? {
+        if (appId <= 0) return null
+        val stamp = fileStamp(file)?.takeIf { it.exists } ?: return null
+        val index = controllerIndex?.takeIf { it.stamp == stamp } ?: ControllerIndex(stamp)
+        if (appId in index.values) return index.values[appId]
+        if (index.indexed && appId !in index.offsets) return null
+        val scan = scanAll(file, setOf(appId), index = index)
+        if (!scan.complete || fileStamp(file) != stamp) return null
+        index.indexed = true
+        controllerIndex = index
+        return index.values[appId]
+    }
+
+    private fun controllerOf(app: Map<*, *>, id: Int): ControllerSupport? {
+        if ("appid" in app && app["appid"] != id.toString()) return null
+        val common = app["common"] as? Map<*, *> ?: return null
+        val value = common["controller_support"] as? String ?: return null
+        return ControllerSupport.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+    }
+
+    private fun readTextControllers(channel: FileChannel, length: Long, index: ControllerIndex) {
+        if (length > 2 * 1024 * 1024) return
+        channel.position(0)
+        val bytes = ByteBuffer.allocate(length.toInt())
+        while (bytes.hasRemaining()) if (channel.read(bytes) < 0) throw EOFException()
+        bytes.flip()
+        val text = Charsets.UTF_8.newDecoder().decode(bytes).toString().removePrefix("\uFEFF")
+        require('\u0000' !in text)
+        val tree = SteamPics.KeyValues(text, strict = true).read()
+        val root = tree["appinfo"] as? Map<*, *> ?: tree
+        if ("appid" in root) {
+            val id = (root["appid"] as? String)?.toIntOrNull() ?: return
+            index.values[id] = controllerOf(root, id)
+        } else {
+            for ((key, value) in root) {
+                val id = (key as? String)?.toIntOrNull() ?: continue
+                val app = value as? Map<*, *> ?: continue
+                index.values[id] = controllerOf(app, id)
+            }
+        }
+    }
+
     internal fun read(file: File, appId: Int): Info? = readAll(file, setOf(appId))[appId]
 
     internal fun readAll(file: File, appIds: Set<Int>): Map<Int, Info> = scanAll(file, appIds).infos
@@ -217,7 +272,7 @@ object SteamAppInfo {
         }
     }
 
-    private fun scanAll(file: File, appIds: Set<Int>, bodies: Boolean = true): ScanResult {
+    private fun scanAll(file: File, appIds: Set<Int>, bodies: Boolean = true, index: ControllerIndex? = null): ScanResult {
         val wanted = appIds.filterTo(HashSet(appIds.size)) { it > 0 }
         if (wanted.isEmpty() || !file.isFile) return ScanResult(emptyMap(), complete = true)
         return try {
@@ -227,7 +282,10 @@ object SteamAppInfo {
                 val reader = ChannelReader(channel)
                 val magic = reader.readInt()
                 val version = magic and 0xFF
-                if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) return ScanResult(emptyMap(), complete = true)
+                if (magic ushr 8 != 0x075644 || version !in 0x27..0x29) {
+                    if (index != null) readTextControllers(channel, fileLen, index)
+                    return ScanResult(emptyMap(), complete = true)
+                }
                 reader.skip(4L)
                 val tableAt = if (version >= 0x29) {
                     if (fileLen < 16L) return ScanResult(emptyMap(), complete = true)
@@ -240,7 +298,13 @@ object SteamAppInfo {
                 val rawBodies = LinkedHashMap<Int, ByteArray>()
                 var complete = true
                 try {
-                    while (seen.size < wanted.size && reader.pos + 4L <= recordsEnd) {
+                    if (index?.indexed == true) {
+                        val id = wanted.single()
+                        val (offset, length) = index.offsets.getValue(id)
+                        reader.skip(offset - reader.pos)
+                        rawBodies[id] = reader.readBytes(length)
+                    }
+                    while (index?.indexed != true && (index != null || seen.size < wanted.size) && reader.pos + 4L <= recordsEnd) {
                         val id = reader.readInt()
                         if (id == 0) break
                         if (reader.pos + 4L > recordsEnd) {
@@ -251,6 +315,10 @@ object SteamAppInfo {
                         if (size > recordsEnd - reader.pos) {
                             complete = false
                             break
+                        }
+                        if (index != null && size in fixed.toLong()..MAX_ENTRY_BYTES) {
+                            require(index.offsets.size < 250_000)
+                            index.offsets[id] = reader.pos + fixed to (size - fixed).toInt()
                         }
                         if (id in wanted && seen.add(id)) {
                             if (bodies && size in fixed.toLong()..MAX_ENTRY_BYTES) {
@@ -269,20 +337,23 @@ object SteamAppInfo {
                 }
                 if (rawBodies.isEmpty()) return ScanResult(emptyMap(), complete = complete, present = seen)
                 val keyAt: ((Int) -> String)? = if (version >= 0x29) {
-                    val table = runCatching { readStringTable(channel, fileLen, tableAt) }
+                    val table = index?.table?.get() ?: runCatching { readStringTable(channel, fileLen, tableAt) }
                         .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
                         .getOrNull()
                         ?: return ScanResult(emptyMap(), complete = false)
+                    index?.table = SoftReference(table)
                     table::get
                 } else null
                 val out = LinkedHashMap<Int, Info>(rawBodies.size)
                 for ((id, kvBytes) in rawBodies) {
                     runCatching {
+                        if (index != null) index.values[id] = null
                         val kv = ByteBuffer.wrap(kvBytes).order(ByteOrder.LITTLE_ENDIAN)
-                        val tree = readMapWithKeys(kv, keyAt)
+                        val tree = readMapWithKeys(kv, keyAt, strict = index != null, localApp = index != null)
                         @Suppress("UNCHECKED_CAST")
                         val app = (tree["appinfo"] as? Map<String, Any>) ?: tree
-                        out[id] = infoOf(app)
+                        if (index != null) index.values[id] = controllerOf(app, id)
+                        else out[id] = infoOf(app)
                     }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
                 }
                 ScanResult(out, complete = complete, present = seen)
@@ -424,14 +495,19 @@ object SteamAppInfo {
     internal fun readMap(b: ByteBuffer, strings: List<String>?, strict: Boolean = false): Map<String, Any> =
         readMapWithKeys(b, if (strings != null) { i -> strings.getOrElse(i) { "" } } else null, strict)
 
-    private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?, strict: Boolean = false): Map<String, Any> {
+    private fun readMapWithKeys(
+        b: ByteBuffer, keyAt: ((Int) -> String)?, strict: Boolean = false, localApp: Boolean = false, depth: Int = 0,
+    ): Map<String, Any> {
+        require(!localApp || depth <= 64)
         val out = LinkedHashMap<String, Any>()
         while (b.hasRemaining()) {
             val type = b.get().toInt() and 0xFF
             if (type == 0x08) return out
-            val key = if (keyAt != null) keyAt(b.int) else cstring(b)
+            val raw = if (keyAt != null) keyAt(b.int) else cstring(b)
+            val key = if (localApp) raw.lowercase() else raw
+            if (localApp && key == "appid") require(key !in out)
             when (type) {
-                0x00 -> out[key] = readMapWithKeys(b, keyAt, strict)
+                0x00 -> out[key] = readMapWithKeys(b, keyAt, strict, localApp, depth + 1)
                 0x01 -> out[key] = cstring(b)
                 0x02 -> out[key] = b.int.toString()
                 0x03 -> out[key] = b.float.toString()
