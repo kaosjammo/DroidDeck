@@ -589,6 +589,23 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 `bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
 `tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
 
+## 0153 steamcompmgr: reach windows larger than the screen on one axis
+
+0130 grows the X screen only for a window that covers all of it. A desktop app's 900x800 window on a 1280x720 screen is
+larger on one axis only, so it was scaled to fit and fully drawn, while X kept the pointer out of its last 80 rows. The
+screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
+session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the
+screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
+the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
+size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
+that window off the origin does not make the screen flap. A request in flight counts as the current size, so focus that
+moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
+asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
+screen changes or another size is needed. The size to go back to is kept until the screen reports it, or until the
+screen changes to a size nobody asked for here. When gamescope itself sets the size for another reason (Steam's mode
+control or a new output size), it forgets both the size to go back to and the request in flight.
+`tests/screen-fit.cpp` covers the sizes and these steps.
+
 ## 0154 The drawn cursor follows windows away from the screen origin
 
 Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
@@ -617,6 +634,28 @@ of the driver's list and adds them only as the HDR entries it already offered. I
 wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
 filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
+## 0157 Wayland backend: forward a game whose images outlast scanout
+
+0148 composites every frame, for every client, once the host releases buffers before scanout. On a GPU-bound game that
+costs far more than its own 2 ms: Adreno finishes a running job before it starts the next, so the composite waited
+behind the game's following frame. On an Adreno 722 every frame of a 21 fps game reached the host 30 to 49 ms late, and
+about one in eight arrived together with the one after it. A forwarded image stays away from its client for about 50 ms,
+so the client's images have to last longer than that. With three images a GPU-bound game also lost 10% of its frames,
+because it could not start its next frame while one image was on the display. The game's own buffer is now forwarded
+again when it is the only layer, has four or more images, and that count times its average frame time reaches
+80 ms, and composited again below 70 ms. Four images reach that at 50 fps. Faster games, the Steam UI, clients that
+report no swapchain and frames with an overlay are composited as before.
+
+## 0158 steamcompmgr: full screen gets the screen's own size back
+
+Cemu started with `-f` first shows a normal window with its menu bar, 29 rows taller than the screen. 0153 grows the
+screen for it. When the program then turns full screen, the window has the grown size, covers the screen and counts as
+larger than it for good, so the taller picture was scaled down to fit and left bars at the sides. A screen grown on one
+axis for a desktop window that was not a full screen yet now goes back to its own size when that window turns full
+screen, and the size the window still has from the grown screen does not grow it again. A window that asks for a full
+screen larger than the screen keeps the larger screen (0130), and Steam games are as before.
+`tests/screen-fit.cpp` covers these steps.
+
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 
 When the app opts in and the parent Wayland registry actually advertises
@@ -628,3 +667,41 @@ Only a forwarded, unchanged source buffer can carry its completed fence to
 the parent. Composited output, unsupported clients, older hosts, and X11
 continue through their existing paths. The host and producer do not need
 to upgrade simultaneously to retain the existing copy fallback.
+
+## 0999 Wayland backend: frames go on while their producer is still writing
+
+With 0998 a frame waited in gamescope until the game's GPU work was done, and was only picked up at the next vblank
+after that. A game just short of the refresh rate missed that vblank nearly every time and settled at two thirds of it:
+40 fps instead of 53 to 57 at 60 Hz. A host that offers version 2 of `droiddeck_frame_acquire_v1` accepts a pending fence.
+There a commit is ready at once, as it is without 0998 on these kernels, and the pending fence goes to the host with
+the frame. The host hands it to the display or lets its own copy wait for it on the GPU. A fence that already failed is
+still never shown, and a version 1 host still gets signaled fences only.
+
+## 0159 steamcompmgr: the drawn cursor keeps its hotspot when nested
+
+`MouseCursor::paint` moved the picture back by the cursor's hotspot only when Gamescope was not nested, on the
+assumption that a nested session leaves the cursor to the host. With `gamescope_cursor_composite=2` (0101) this app has
+Gamescope draw it, so a cursor whose hotspot is not its top left corner, such as a crosshair, a hand or a text beam,
+appeared down and to the right of where the click landed. The hotspot is now applied whenever the cursor is drawn.
+`tools/gamescope/tests/cursor-in-window.cpp` checks that the hotspot lands on the pointer.
+
+## 0161 rendervulkan: a composited picture is encoded with colour management off
+
+Compositing first turns every layer into linear light. The colour lookup tables put a layer back into the output's
+encoding, or without them the last step of the composite does. Steam can switch Gamescope's colour management off
+(`GAMESCOPE_COLOR_MANAGEMENT_DISABLE`). That dropped the tables and the last step together, so linear values reached the
+screen and every composited frame, for example one with the drawn cursor on it, was far too dark: 120 came out as 48.
+The last step is now left out only when the tables have already encoded the layers, which is what mura correction needs.
+With mura correction and colour management both off and on this gives:
+
+| Colour management | Mura correction | Tables | Last step | Compared with upstream |
+| --- | --- | --- | --- | --- |
+| on | off | yes | yes | same |
+| on | on | yes | no | same |
+| off | off | no | yes | changed, was too dark |
+| off | on | no | yes | changed, was too dark |
+
+In the last row the correction is blended in linear light instead of in the output's encoding, so it is slightly off
+while the picture itself is right. DroidDeck loads no mura image, so that row does not occur in its sessions.
+Upstream 3.16.29 through 3.17.4 and its main branch still drop the last step.
+`tools/gamescope/tests/composite-encoding.cpp` checks the four cases of the rule.

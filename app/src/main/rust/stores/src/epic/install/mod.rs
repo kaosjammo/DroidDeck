@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{json, Value};
 
 use super::build_info::{self, BuildInfo};
+use super::launch;
 use super::locale;
 use super::manifest::{self, Manifest};
 use super::net;
+use crate::check_progress::CheckProgress;
 use schedule::{PlanFile, PlanPart};
 
 pub const BESIDE_CACHE_DIR: &str = ".chunks";
-const CHECK_PROGRESS_EVERY: usize = 16;
 
 pub trait Events: Sync {
     fn log(&self, line: &str);
@@ -85,6 +86,7 @@ impl Request {
 pub struct Finished {
     pub build_version: String,
     pub launch_exe: String,
+    pub launch_args: Vec<String>,
     pub prereq_name: String,
     pub prereq_path: String,
     pub prereq_read: bool,
@@ -99,6 +101,7 @@ impl Finished {
         json!({
             "buildVersion": self.build_version,
             "launchExe": self.launch_exe,
+            "args": self.launch_args,
             "prereqName": self.prereq_name,
             "prereqPath": self.prereq_path,
             "prereqRead": self.prereq_read,
@@ -306,18 +309,16 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     ev.status("Checking files…");
     let total_selected = selected.len() as u32;
     let mut pending: Vec<(usize, u64)> = Vec::new();
-    let mut checked_bytes = 0u64;
-    for (n, &i) in selected.iter().enumerate() {
+    let report = |done, total, files, files_total| ev.checking(done, total, files, files_total);
+    let mut progress = CheckProgress::start(disk_bytes, total_selected, &report);
+    for &i in &selected {
         let f = &manifest.files[i];
-        match delta::check(&req.game_dir.join(&f.path), f.size, f.sha1, cancel) {
+        match delta::check(&req.game_dir.join(&f.path), f.size, f.sha1, cancel, &mut |n| progress.read(n)) {
             delta::Check::Cancelled => return Err(Stop::Cancelled),
             delta::Check::UpToDate => {}
             delta::Check::Pending { old_size } => pending.push((i, old_size)),
         }
-        checked_bytes += f.size;
-        if (n + 1) % CHECK_PROGRESS_EVERY == 0 || n + 1 == selected.len() {
-            ev.checking(checked_bytes, disk_bytes, (n + 1) as u32, total_selected);
-        }
+        progress.file_done(f.size);
         cancelled(cancel)?;
     }
     let pending_bytes: u64 = pending.iter().map(|&(i, _)| manifest.files[i].size).sum();
@@ -327,6 +328,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let mut finished = Finished {
         build_version: manifest.build_version.clone(),
         launch_exe: manifest.launch_exe.clone(),
+        launch_args: launch::split_command(&manifest.launch_command),
         prereq_name: manifest.prereq_name.clone(),
         prereq_path: manifest.prereq_path.clone(),
         prereq_read: manifest.prereq_read,

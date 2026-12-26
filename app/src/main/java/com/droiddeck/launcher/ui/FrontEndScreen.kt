@@ -46,6 +46,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -238,6 +241,7 @@ class FrontEndActions(
     val onEmulator: (Library.Emulator) -> Unit,
     val onFlatpakApp: (String, String) -> Unit = { _, _ -> },
     val onUserApp: (com.droiddeck.launcher.runtime.UserApps.App) -> Unit = {},
+    val onUserAppShortcut: (com.droiddeck.launcher.runtime.UserApps.App) -> Unit = {},
     val onBattleNet: () -> Unit = {},
     val onRom: (Library.Rom) -> Unit,
     val onResume: () -> Unit,
@@ -578,11 +582,20 @@ fun FrontEndScreen(s: FrontEndState, a: FrontEndActions, page: (@Composable () -
 
 private val SETTINGS_NAV = SettingsSection.entries.map { "settings:${it.key}" }.toSet() + "settings"
 
+/** The tab a page request starts on: focus lands on the first tab shown and opens it, which would undo the request. */
+internal fun tabForRequest(target: String): String? = when (target) {
+    "stores:downloads" -> "downloads"
+    "components" -> null
+    com.droiddeck.launcher.sync.SyncthingService.NAV -> "sync"
+    "setup:launcher", "setup:integration", in SETTINGS_NAV -> "setup"
+    else -> target
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Composable () -> Unit)?, frontFocus: FrontFocus) {
     var selected by rememberSaveable {
-        mutableStateOf(if (s.shortcutPicker) "games" else if (NavTabs.place(s, "steam") == TabPlace.HIDDEN) navigationKeys(s).first { it != "components" } else "steam")
+        mutableStateOf(if (s.shortcutPicker) "games" else s.navigate?.let(::tabForRequest) ?: if (NavTabs.place(s, "steam") == TabPlace.HIDDEN) navigationKeys(s).first { it != "components" } else "steam")
     }
     LaunchedEffect(s.shortcutPicker) { if (s.shortcutPicker) selected = "games" }
     LaunchedEffect(s.navigate) {
@@ -592,7 +605,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             "components" -> a.onComponents(true)
             // A page open over the rail (Components, Performance) would keep covering the NPU tab.
             "npu", "updates" -> { if (s.pageKey != null) a.onPageBack(); selected = target }
-            "setup:launcher" -> { SetupTabs.openLauncher = true; selected = "setup" }
+            "setup:launcher" -> { SetupTabs.openSection = SettingsSection.LAUNCHER; selected = "setup" }
             com.droiddeck.launcher.sync.SyncthingService.NAV -> com.droiddeck.launcher.sync.Syncthing.requestOpen()
             "setup:integration" -> { SetupTabs.openOverview = true; selected = "setup" }
             in SETTINGS_NAV -> { SetupTabs.openSection = SettingsSection.of(target.removePrefix("settings:")) ?: SettingsSection.OVERVIEW; selected = "setup" }
@@ -819,12 +832,17 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     val launcherFullscreen = s.launcherFullscreenMode.hidesSystemBars(
         androidx.compose.ui.platform.LocalConfiguration.current.orientation,
     )
+    val insets = if (launcherFullscreen) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.systemBars
+    // Bars a swipe brings in for a few seconds must not flip the tabs between the bottom and the side.
+    val passingBars = (if (launcherFullscreen) insets.exclude(WindowInsets.displayCutout) else WindowInsets(0)).asPaddingValues()
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(if (LocalFrost.current != null) Color.Transparent else colors.background)
-            .windowInsetsPadding(if (launcherFullscreen) WindowInsets.displayCutout else WindowInsets.systemBars)
+            .windowInsetsPadding(insets)
             .onFocusChanged { anyFocused = it.hasFocus },
     ) {
-        val bottomNavigation = maxHeight > maxWidth
+        val bottomNavigation = maxHeight + passingBars.calculateTopPadding() + passingBars.calculateBottomPadding() >
+            maxWidth + passingBars.calculateLeftPadding(layoutDirection) + passingBars.calculateRightPadding(layoutDirection)
         val railTurn = remember { RailTurn(bottomNavigation) }
         if (railTurn.bottom != bottomNavigation) {
             railTurn.bottom = bottomNavigation

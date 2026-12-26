@@ -67,11 +67,12 @@ class LiveGameCpusTest(unittest.TestCase):
 
     def test_every_launcher_expands_the_affinity_command_as_an_array(self):
         self.assertNotIn("${DD_TASKSET:-}", (BIN / "steam-compatibility").read_text())
-        through_fex = 'exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton '
-        self.assertIn(through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
-        self.assertIn(through_fex + '"$here/', COMPAT["EXTRA_WRAPPER_SH"])
+        through_fex = '"${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton '
+        self.assertIn('dd_run ' + through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
+        self.assertIn('exec ' + through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
+        self.assertIn('dd_run ' + through_fex + '"$here/', COMPAT["EXTRA_WRAPPER_SH"])
         machlator = COMPAT["MAC_LAUNCHER_SH"]
-        self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 2)
+        self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 3)
         subprocess.run(["bash", "-n"], input=machlator, text=True, check=True)
 
     def test_a_change_made_during_the_session_wins_over_the_session_value(self):

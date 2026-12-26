@@ -259,6 +259,10 @@ private fun Content(
         DownloadsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == "files") {
+        com.droiddeck.launcher.files.FilesPage({ a.onAddGameExe(it.path) }, modifier)
+        return
+    }
     if (selected == "storage") {
         StorageTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
@@ -555,6 +559,7 @@ private fun UserAppPage(app: UserApps.App, s: FrontEndState, a: FrontEndActions,
             PrimaryButton(stringResource(R.string.user_apps_open, app.name), enabled = !s.busy, main = true) { a.onUserApp(app) }
             BusyChip(s)
             SecondaryButton(stringResource(R.string.user_apps_edit), enabled = UserAppsState.working == null) { editing = true }
+            SecondaryButton(stringResource(R.string.game_shortcut_add)) { a.onUserAppShortcut(app) }
             if (app.updatable) UpdateButton(app, s)
             RemoveAppButton(app, enabled = !s.busy && !s.sessionRunning && UserAppsState.working == null) {
                 UserAppsState.remove(ctx, app); onSelect("desktop")

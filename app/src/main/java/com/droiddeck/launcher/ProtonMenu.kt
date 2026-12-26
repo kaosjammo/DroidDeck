@@ -34,6 +34,8 @@ internal class ProtonMenu(
         val experimentalReleases = mutableStateOf<List<ExperimentalProtons.Release>>(emptyList())
         var fetchedReleases = emptyList<ExperimentalProtons.Release>()
         val checking = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile var waiting: ProtonMenu? = null
+        @Volatile var joined: ProtonMenu? = null
         @Volatile var yielding = false
         var automaticId: String? = null
     }
@@ -47,6 +49,7 @@ internal class ProtonMenu(
     companion object {
         const val EXPERIMENTAL = "experimental"
         @VisibleForTesting internal const val AUTO_UPDATE_RETRY_MS = 60_000L
+        private const val RESUME_GAP_MS = 30_000L
         private val REMEMBERED = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT)
         // The older builds the last tidy could not remove (a step that carries their settings over failed): it is
         // not tried again for the same builds, and they do not hold back the updates.
@@ -77,7 +80,7 @@ internal class ProtonMenu(
             val yielded = automatic && Operation.yielding && problem == activity.getString(R.string.pextra_interrupted)
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
             if (tool.id == ProtonExtras.OWN) {
-                if (problem == null || yielded) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
+                if (problem == null || yielded) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
                 Onboarding.recheck(activity)
             } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
                 Onboarding.finish(Onboarding.Step.PROTON)
@@ -85,6 +88,8 @@ internal class ProtonMenu(
             }
             if (yielded) activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
                 .remove("${tool.id}.tag").remove("${tool.id}.at").apply()
+            if (automatic && problem != null && !yielded) activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit()
+                .putLong("${tool.id}.at", System.currentTimeMillis()).apply()
             ui.post {
                 protonProblem = problem.takeUnless { yielded }
                 Operation.automaticId = null
@@ -178,21 +183,33 @@ internal class ProtonMenu(
     }
 
     fun checkUpdates(force: Boolean = false) {
-        if (!Operation.checking.compareAndSet(false, true)) return
+        if (!Operation.checking.compareAndSet(false, true)) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            if (force) Operation.waiting = this
+            Operation.joined = this
+            return
+        }
         Thread({
             val asked = runCatching { latestCheck(force) }.getOrDefault(false)
             val experimental = runCatching { experimentalRefresh() }.getOrNull()
             val published = ui.post {
+                val screen = Operation.joined ?: this
+                Operation.joined = null
                 try {
                     val before = experimentalDirs
                     Operation.fetchedReleases = experimental ?: emptyList()
                     if (asked) refreshProtons() else refreshExperimental()
-                    if (!experimentalDirs.containsAll(before)) onRemoved()
+                    if (!experimentalDirs.containsAll(before)) screen.onRemoved()
                 } finally {
                     Operation.checking.set(false)
                 }
-                ensureAutoUpdates()
-                ensureSteamClient()
+                Operation.waiting?.let { next ->
+                    Operation.waiting = null
+                    next.checkUpdates(force = true)
+                    if (screen !== next) Operation.joined = screen
+                }
+                screen.ensureAutoUpdates()
+                screen.ensureSteamClient()
             }
             if (!published) Operation.checking.set(false)
         }, "proton-updates").start()
@@ -207,10 +224,21 @@ internal class ProtonMenu(
             val problem = runCatching {
                 ProtonExtras.prefetch(activity, tool) { label, value -> Onboarding.report(Onboarding.Step.PROTON, label, value) }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
-            if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
+            if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
             Onboarding.recheck(activity)
             ui.post { ensureAutoUpdates() }
         }, "proton-prefetch").start()
+    }
+
+    /** Tries the DroidDeck Proton again without the usual wait between automatic installs. */
+    fun retryOwn() {
+        if (!LinuxRuntime.isInstalled(activity)) {
+            if (!ProtonExtras.prefetching) prefetchOwn()
+            return
+        }
+        if (protonBusyId != null) return
+        activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE).edit().remove("${ProtonExtras.OWN}.at").apply()
+        ensureAutoUpdates()
     }
 
     /** Fetches Steam's client in the background once the runtime exists, so the first Play does not wait for it. */
@@ -260,7 +288,7 @@ internal class ProtonMenu(
         val (tool, update) = ProtonExtras.tools.firstNotNullOfOrNull { tool ->
             val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
-            if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until 15L * 60 * 1000) tool to update else null
+            if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until (if (ProtonExtras.partlyDownloaded(activity, tool, update)) RESUME_GAP_MS else 15L * 60 * 1000)) tool to update else null
         } ?: run {
             if (autoUpdatePending()) retryAutoUpdatesLater()
             return
