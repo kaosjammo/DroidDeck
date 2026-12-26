@@ -64,7 +64,8 @@ object DirectAudioTiming {
 
     fun pulseVariables(output: Output): Map<String, String> {
         val buffer = bufferMs(output)
-        if (buffer <= 0) return emptyMap()
+        // An ordinary speaker without a low-latency path plays well with Pulse's own shorter delay.
+        if (buffer <= SLOW_OUTPUT_BUFFER_MS) return emptyMap()
         return linkedMapOf(PULSE_LATENCY_ENV to buffer.toString())
     }
 

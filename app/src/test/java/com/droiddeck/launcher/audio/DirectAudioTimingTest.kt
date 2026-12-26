@@ -35,12 +35,11 @@ class DirectAudioTimingTest {
             mapOf(
                 "AUDIO_DIRECT_PERIOD_MS" to "20",
                 "AUDIO_DIRECT_MS" to "60",
-                "PULSE_LATENCY_MSEC" to "60",
             ),
             DirectAudioTiming.sessionVariables(thor, directAudio = true),
         )
         assertEquals(
-            mapOf("PULSE_LATENCY_MSEC" to "60"),
+            emptyMap<String, String>(),
             DirectAudioTiming.sessionVariables(thor, directAudio = false),
         )
     }
