@@ -283,6 +283,7 @@ public final class WaylandCompositor {
                                                      String nativeLibDir, boolean allowDriverFallback);
 
     public static native void nativeSetSurface(Surface surface);
+    public static native void nativeDisplayRotated();
     public static native boolean nativeWaitSurface(int timeoutMs);
 
     public static native void nativeSendPointer(int action, int x, int y);
@@ -378,7 +379,10 @@ public final class WaylandCompositor {
 
     public static void setSessionLogFile(java.io.File file) {
         sessionLogFile = file;
+        nativeSetLogFile(file.getPath());
     }
+
+    private static native void nativeSetLogFile(String path);
 
     public static java.io.File currentLogFile() {
         return sessionLogFile;
@@ -459,7 +463,7 @@ public final class WaylandCompositor {
     public static native void nativeSetDeband(boolean enabled, int strength);
 
     public static native void nativeSetScreenEffects(float brightness, float contrast, float gamma, float saturation,
-                                                     int aaMode, boolean toon, boolean crt, boolean ntsc);
+                                                     int aaMode, boolean toon, int crtMode, boolean crtCurvature, boolean ntsc);
 
     public static native void nativeSetLookName(String name);
 
@@ -475,6 +479,9 @@ public final class WaylandCompositor {
     public static native void nativeSetCardboardPoseFile(String path);
 
     public static native void nativeSetFpsLimit(int fps);
+
+    /** The rate of this window's screen ticks, or 0 when the game is shown on another screen. */
+    public static native void nativeSetTickRate(float hz);
 
     public static native void nativeSetBlackFrameInsertion(boolean on);
 

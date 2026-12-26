@@ -26,6 +26,7 @@ object AutoComponents {
         when {
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> game.profileKey
             game.library == Library.ADDED -> Integer.toUnsignedString(game.appId)
+            game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
             else -> game.appId.takeIf { it > 0 }?.toString()
         }
 
@@ -380,7 +381,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d6"
+    private const val DETECTORS = "d7"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
@@ -440,7 +441,8 @@ object AutoComponents {
 
 
     internal fun prepareLaunch(context: Context, game: Library.SteamGame): Boolean {
-        val key = appKey(game) ?: return false
+        // A Linux shortcut has no Windows components to prepare.
+        val key = appKey(game) ?: return game.library == Library.STEAM_SHORTCUT
         val findings = findings(context, game)
         val cached = catalogOf(context, false)
         val current = if (online(context)) catalogOf(context, true) else null
@@ -532,7 +534,8 @@ object AutoComponents {
     }
 
     private fun steamAppOf(context: Context, game: Library.SteamGame): Int? =
-        if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
+        if (game.library == Library.STEAM_SHORTCUT) null
+        else if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
         else game.gameFiles?.let { SteamMatch.get(context, it.path) }?.appId
 
     fun isOnline(context: Context): Boolean {
@@ -543,15 +546,22 @@ object AutoComponents {
     }
 
     fun powerSaveOrMetered(context: Context): Boolean =
-        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true ||
-            context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true || metered(context)
 
     fun constrained(context: Context): Boolean =
-        deviceBusy(context) || context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+        deviceBusy(context) || metered(context)
 
-    fun deviceBusy(context: Context): Boolean {
-        val power = context.getSystemService(PowerManager::class.java)
-        if (power?.isPowerSaveMode == true) return true
-        return Build.VERSION.SDK_INT >= 29 && (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE
-    }
+    fun metered(context: Context): Boolean =
+        context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
+    fun constraints(context: Context): String =
+        "battery saver ${context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true}, " +
+            "thermal status ${thermalStatus(context)}, metered ${metered(context)}"
+
+    private fun thermalStatus(context: Context): Int =
+        if (Build.VERSION.SDK_INT >= 29) context.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0 else 0
+
+    fun deviceBusy(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true ||
+            thermalStatus(context) >= PowerManager.THERMAL_STATUS_MODERATE
 }

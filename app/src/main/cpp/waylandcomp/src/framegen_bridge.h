@@ -32,7 +32,10 @@ const void *vkp_framegen_device_features(VkInstance inst, PFN_vkGetInstanceProcA
 void vkp_framegen_device_ready(VkDevice dev, VkQueue queue, uint32_t qfam, int features_enabled);
 void vkp_framegen_device_lost(void);
 
+int vkp_framegen_armed(void);
 int vkp_framegen_active(void);
+/* Render thread, once per scene: holds a fixed multiplier back while the game alone fills the panel. */
+void vkp_framegen_pace(void);
 int vkp_framegen_extra_images(void);
 /* 1 when the next run's frames are shown through the scene layer's timed group, 0 through the swapchain's FIFO. */
 void vkp_framegen_set_layer_timing(int layer);
@@ -118,6 +121,8 @@ int  vkp_framegen_t2_supported(int w, int h);
 int  vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h);
 int  vkp_framegen_t2_take(int make_room, fge_t2_done *out);
 void vkp_framegen_t2_forget_fd(int fd);
+/* Call with the GPU idle, before a view that vkp_framegen_queue_out_direct drew into is destroyed. */
+void vkp_framegen_forget_views(void);
 
 /* vk_present.c, for an engine while vkp_framegen_run records a frame. A frame for the display layer can leave on its own:
  * all that is recorded of it goes to the GPU, nothing of it is shown yet and nothing waits for it. The fence returned is

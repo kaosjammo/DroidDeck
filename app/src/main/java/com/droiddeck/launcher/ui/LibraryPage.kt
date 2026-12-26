@@ -229,12 +229,15 @@ internal object LibraryDisplay {
         private set
     var ratings by mutableStateOf(false)
         private set
+    var storeNames by mutableStateOf(false)
+        private set
 
     fun load(context: android.content.Context) {
         level = SessionPrefs.libraryCardLevel(context).coerceIn(0, scales.lastIndex)
         title = SessionPrefs.libraryShowTitle(context)
         size = SessionPrefs.libraryShowSize(context)
         ratings = SessionPrefs.libraryShowRatings(context)
+        storeNames = SessionPrefs.libraryShowStoreNames(context)
     }
 
     fun step(context: android.content.Context, by: Int) {
@@ -256,14 +259,26 @@ internal object LibraryDisplay {
         ratings = !ratings
         SessionPrefs.setLibraryShowRatings(context, ratings)
     }
+
+    fun toggleStoreNames(context: android.content.Context) {
+        storeNames = !storeNames
+        SessionPrefs.setLibraryShowStoreNames(context, storeNames)
+    }
 }
 
 private enum class ToggleAt { NONE, TOP, SPLIT, BOTTOM }
 
 private const val NOT_INSTALLED_ROW = "library-not-installed"
+private const val NON_STEAM_ROW = "library-non-steam"
+
+private fun showsStoreBadges(source: String) = source == LIBRARY_ALL || source == LIBRARY_FAVORITES || source == LIBRARY_HIDDEN
+
+internal fun isNonSteamShortcut(e: LibraryEntry): Boolean = e.game?.library == Library.STEAM_SHORTCUT
 
 @Composable
-private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFocus: (Boolean) -> Unit, onToggle: () -> Unit) {
+private fun LibrarySectionRow(
+    rowKey: String, label: String, count: Int, expanded: Boolean, keys: Modifier, onFocus: (Boolean) -> Unit, onToggle: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
@@ -271,7 +286,7 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
     val shape = RoundedCornerShape(12.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).then(keys).paneItem(NOT_INSTALLED_ROW).onFocusChanged { onFocus(it.isFocused) }.testTag(NOT_INSTALLED_ROW)
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).then(keys).paneItem(rowKey).onFocusChanged { onFocus(it.isFocused) }.testTag(rowKey)
             .heightIn(min = 44.dp).clip(shape)
             .background(if (hot) pal.signal.copy(alpha = 0.12f) else Color.Transparent)
             .glideBorder(hot, shape, pal.signal, Color.Transparent)
@@ -280,7 +295,7 @@ private fun NotInstalledRow(count: Int, expanded: Boolean, keys: Modifier, onFoc
             .padding(horizontal = 4.dp, vertical = 8.dp),
     ) {
         Text(
-            stringResource(R.string.stores_section_not_installed).uppercase() + "  ·  " + count,
+            label.uppercase() + "  ·  " + count,
             fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, color = if (hot) colors.onBackground else colors.onSurfaceVariant, maxLines = 1,
         )
         Box(Modifier.weight(1f).height(1.dp).background(pal.line))
@@ -390,6 +405,7 @@ internal fun LibraryPage(
             .let { rows -> if (preview == LibraryPreview.NOTHING_INSTALLED) rows.map { LibraryEntry(it.key, it.source, it.title, it.game, it.item, false, it.app) } else rows }
     }
     var addingSoundtrack by remember { mutableStateOf(false) }
+    var showNonSteam by remember { mutableStateOf(SessionPrefs.libraryShowNonSteamGames(ctx)) }
     LaunchedEffect(Unit) { XboxLibraryFilter.load(ctx) }
     var showUninstalled by remember(LibraryView.ownedRequest) { mutableStateOf(SessionPrefs.libraryShowUninstalled(ctx)) }
     var collectionShows by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
@@ -533,9 +549,17 @@ internal fun LibraryPage(
     var stable by remember { mutableStateOf(emptyList<LibraryEntry>()) }
     val ordered = if (sortPending) retainOrder(candidates, stable) { it.key } else sorted
     SideEffect { if (!sortPending) stable = sorted }
-    val visible = installedFirst(ordered).let { list ->
+    val nonSteamTotal = if (soundMode) 0 else ordered.count(::isNonSteamShortcut)
+    val nonSteamExpanded = showNonSteam
+    val arranged = installedFirst(ordered).let { list ->
         if (soundMode && source == Library.SOURCE_COLLECTION) list.sortedBy { if (it.game?.appId == SoundtrackCollections.FAVORITES_ID) 0 else 1 } else list
     }
+    val visible = if (nonSteamTotal == 0) arranged else arranged.partition(::isNonSteamShortcut).let { (shortcuts, rest) ->
+        val (on, off) = rest.partition { it.installed }
+        on + (if (nonSteamExpanded) shortcuts else emptyList()) + off
+    }
+    val nonSteamStart = if (nonSteamTotal == 0) 0 else visible.count { it.installed && !isNonSteamShortcut(it) }
+    val nonSteamShown = if (nonSteamExpanded) nonSteamTotal else 0
     val split = visible.count { it.installed }.takeIf { it in 1 until visible.size } ?: 0
 
     val open = selected.takeIf { it.startsWith(if (soundMode) "sound:" else "app:") }
@@ -605,6 +629,10 @@ internal fun LibraryPage(
                 s, a, grid, visible, split, visible.size, sources, source, sortPending, syncing,
                 showUninstalled = listUninstalled.takeIf { !s.shortcutPicker },onShowUninstalled = setShowUninstalled,
                 hiddenUninstalled = hiddenUninstalled,
+                nonSteam = NonSteamSection(nonSteamStart, nonSteamTotal, nonSteamExpanded) { show ->
+                    showNonSteam = show
+                    SessionPrefs.setLibraryShowNonSteamGames(ctx, show)
+                },
                 onSource = { LibraryView.source = it },
                 onCycle = { step ->
                     val ids = listOf(LIBRARY_ALL) + sources
@@ -685,11 +713,15 @@ private fun LibraryEmpty(s: FrontEndState, a: FrontEndActions, modifier: Modifie
     }
 }
 
+internal class NonSteamSection(val start: Int, val total: Int, val expanded: Boolean, val onToggle: (Boolean) -> Unit) {
+    val shown: Int get() = if (expanded) total else 0
+}
+
 @Composable
 private fun LibraryGrid(
     s: FrontEndState, a: FrontEndActions, grid: LazyGridState, visible: List<LibraryEntry>, split: Int, total: Int,
     sources: List<String>, source: String, sortPending: Boolean, syncing: List<Pair<Store, String>>,
-    showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, hiddenUninstalled: Int,
+    showUninstalled: Boolean?, onShowUninstalled: (Boolean) -> Unit, hiddenUninstalled: Int, nonSteam: NonSteamSection,
     onSource: (String) -> Unit, onCycle: (Int) -> Unit, onOpen: (String) -> Unit, onFocus: (Boolean) -> Unit, searchCleared: Boolean,
     soundMode: Boolean = false, emptyText: Int = R.string.stores_nothing_matches, onAddSoundtrack: () -> Unit = {},
     onCollections: () -> Unit = {}, trackHits: List<SoundtrackIndex.Hit> = emptyList(), onPlayHit: (SoundtrackIndex.Hit) -> Unit = {},
@@ -714,24 +746,26 @@ private fun LibraryGrid(
     val headerItems = (if (showHeader) 2 else 1) + (if (sortPending) 1 else 0) + syncing.size
     val expanded = showUninstalled == true
     val notInstalled = if (expanded) visible.count { !it.installed } else hiddenUninstalled
+    val hiddenNonSteam = nonSteam.total - nonSteam.shown
     val toggleAt = when {
         showUninstalled == null || soundMode || notInstalled == 0 || (expanded && visible.isEmpty()) -> ToggleAt.NONE
         !expanded -> ToggleAt.BOTTOM
         split > 0 -> ToggleAt.SPLIT
         else -> ToggleAt.TOP
     }
-    val itemIndex: (Int) -> Int = { i ->
-        headerItems + i + when {
-            split > 0 -> if (i < split) 0 else 1
-            toggleAt == ToggleAt.TOP -> 1
-            else -> 0
-        }
+    val bounds = remember(nonSteam.start, nonSteam.total, toggleAt, split, visible.size) {
+        buildList {
+            if (nonSteam.total > 0) add(LibraryBoundary(NON_STEAM_ROW, nonSteam.start))
+            when (toggleAt) {
+                ToggleAt.TOP -> add(LibraryBoundary(NOT_INSTALLED_ROW, 0))
+                ToggleAt.SPLIT -> add(LibraryBoundary(NOT_INSTALLED_ROW, split))
+                ToggleAt.BOTTOM -> add(LibraryBoundary(NOT_INSTALLED_ROW, visible.size))
+                ToggleAt.NONE -> if (split > 0) add(LibraryBoundary(NOT_INSTALLED_ROW, split, focusable = false))
+            }
+        }.sortedBy { it.index }
     }
-    val toggleIndex = when (toggleAt) {
-        ToggleAt.TOP -> headerItems
-        ToggleAt.SPLIT -> headerItems + split
-        else -> headerItems + visible.size
-    }
+    val itemIndex: (Int) -> Int = { i -> LibrarySections.itemOf(bounds, headerItems, i) }
+    val headerItemIndex: (String) -> Int = { key -> LibrarySections.headerItem(bounds, headerItems, bounds.indexOfFirst { it.key == key }) }
     val gapPx = with(density) { 10.dp.toPx() }
     val moveFocus: (String, Int, Int, Int) -> Unit = { target, targetIndex, currentIndex, direction ->
         val shown = grid.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
@@ -741,7 +775,6 @@ private fun LibraryGrid(
             focusWithinFrames({ focus.last == target }) { focus.items[target] ?: FocusRequester.Default }
         }
     }
-    val rowStart: (Int) -> Int? = { i -> if (i < 0) null else if (listMode) i else i - i % columns.coerceAtLeast(1) }
     val switchedAt = remember(source) { android.os.SystemClock.uptimeMillis() }
     val tile: @Composable (LibraryEntry) -> Unit = { e ->
         val first = e.key == visible.firstOrNull()?.key
@@ -753,22 +786,15 @@ private fun LibraryGrid(
                 else -> 0
             }
             val index = visible.indexOfFirst { it.key == e.key }
-            val next = storeGridNeighbor(index, visible.size, if (listMode) 1 else columns, direction, split)
-            val toToggle = index >= 0 && when (toggleAt) {
-                ToggleAt.BOTTOM -> next == null && direction > 0
-                ToggleAt.TOP -> next == null && direction < 0
-                ToggleAt.SPLIT -> next != null && (index < split) != (next < split)
-                ToggleAt.NONE -> false
-            }
+            val stop = if (direction == 0 || index < 0) null else LibrarySections.fromTile(bounds, visible.size, if (listMode) 1 else columns, index, direction)
             when {
                 direction == 0 || index < 0 -> false
-                toToggle -> {
-                    if (key.action == KeyEvent.ACTION_DOWN) moveFocus(NOT_INSTALLED_ROW, toggleIndex, itemIndex(index), direction)
-                    true
-                }
-                next == null -> direction > 0 && trackHits.isEmpty()
+                stop == null -> direction > 0 && trackHits.isEmpty()
                 else -> {
-                    if (key.action == KeyEvent.ACTION_DOWN) moveFocus("card:${visible[next].key}", itemIndex(next), itemIndex(index), direction)
+                    if (key.action == KeyEvent.ACTION_DOWN) when (stop) {
+                        is LibraryStop.Header -> moveFocus(stop.key, headerItemIndex(stop.key), itemIndex(index), direction)
+                        is LibraryStop.Tile -> moveFocus("card:${visible[stop.index].key}", itemIndex(stop.index), itemIndex(index), direction)
+                    }
                     true
                 }
             }
@@ -785,11 +811,12 @@ private fun LibraryGrid(
             enter.animateTo(1f, Motion.tw(320))
         }
         Box(Modifier.graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 18.dp.toPx() }) {
-            if (listMode) LibraryRow(e, first, navigation, choose, onOpen, menu) else LibraryTile(e, capsules, first, navigation, choose, onOpen, showSource = source == LIBRARY_ALL || source == LIBRARY_FAVORITES || source == LIBRARY_HIDDEN, menu = menu)
+            if (listMode) LibraryRow(e, first, navigation, choose, onOpen, menu) else LibraryTile(e, capsules, first, navigation, choose, onOpen, showSource = showsStoreBadges(source), menu = menu)
         }
     }
     var rowFocused by remember { mutableStateOf(false) }
-    val toggleRow: @Composable () -> Unit = {
+    val sectionRow: @Composable (LibraryBoundary) -> Unit = { bound ->
+        val header = bounds.indexOf(bound)
         val keys = if (focus == null) Modifier else Modifier.onPreviewKeyEvent { event ->
             val key = event.nativeKeyEvent
             val direction = when (key.keyCode) {
@@ -797,33 +824,36 @@ private fun LibraryGrid(
                 KeyEvent.KEYCODE_DPAD_UP -> -1
                 else -> 0
             }
-            val target = when {
-                direction > 0 && toggleAt == ToggleAt.TOP -> 0
-                direction > 0 && toggleAt == ToggleAt.SPLIT -> split
-                direction < 0 && toggleAt == ToggleAt.SPLIT -> rowStart(split - 1)
-                direction < 0 && toggleAt == ToggleAt.BOTTOM -> rowStart(visible.lastIndex)
-                else -> null
-            }
+            val stop = if (direction == 0) null else LibrarySections.fromHeader(bounds, visible.size, if (listMode) 1 else columns, header, direction)
             when {
                 direction == 0 -> false
-                target == null -> direction > 0 && toggleAt == ToggleAt.BOTTOM && trackHits.isEmpty()
+                stop == null -> direction > 0 && trackHits.isEmpty() && bounds.drop(header + 1).none { it.focusable } && bound.index >= visible.size
                 else -> {
-                    if (key.action == KeyEvent.ACTION_DOWN) moveFocus("card:${visible[target].key}", itemIndex(target), toggleIndex, direction)
+                    if (key.action == KeyEvent.ACTION_DOWN) when (stop) {
+                        is LibraryStop.Header -> moveFocus(stop.key, headerItemIndex(stop.key), headerItemIndex(bound.key), direction)
+                        is LibraryStop.Tile -> moveFocus("card:${visible[stop.index].key}", itemIndex(stop.index), headerItemIndex(bound.key), direction)
+                    }
                     true
                 }
             }
         }
-        NotInstalledRow(notInstalled, expanded, keys, onFocus = { rowFocused = it }) {
+        val nonSteamRow = bound.key == NON_STEAM_ROW
+        val open = if (nonSteamRow) nonSteam.expanded else expanded
+        LibrarySectionRow(
+            bound.key, stringResource(if (nonSteamRow) R.string.library_non_steam_games else R.string.stores_section_not_installed),
+            if (nonSteamRow) nonSteam.total else notInstalled, open, keys, onFocus = { rowFocused = it },
+        ) {
             rowFocused = false
-            val landing = if (expanded) headerItems + split else headerItems + visible.size
-            onShowUninstalled(!expanded)
-            if (focus != null && focus.last == NOT_INSTALLED_ROW) scope.launch {
+            val row = bound.key
+            val at = headerItemIndex(row)
+            if (nonSteamRow) nonSteam.onToggle(!open) else onShowUninstalled(!open)
+            if (focus != null && focus.last == row) scope.launch {
                 androidx.compose.runtime.withFrameNanos { }
-                if (grid.layoutInfo.visibleItemsInfo.none { it.key == NOT_INSTALLED_ROW }) grid.scrollToItem((landing - 1).coerceAtLeast(0))
+                if (grid.layoutInfo.visibleItemsInfo.none { it.key == row }) grid.scrollToItem(at.coerceAtLeast(0))
                 repeat(30) {
                     androidx.compose.runtime.withFrameNanos { }
                     if (rowFocused) return@launch
-                    runCatching { focus.items[NOT_INSTALLED_ROW]?.requestFocus() }
+                    runCatching { focus.items[row]?.requestFocus() }
                 }
             }
         }
@@ -842,7 +872,7 @@ private fun LibraryGrid(
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
         val header: @Composable () -> Unit = {
-            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source,
+            LibraryHeader(s, a, if (soundMode) total else visible.size + hiddenUninstalled + hiddenNonSteam, searchCleared, source == Store.XBOX.id, showUninstalled, onShowUninstalled, collections = Store.byId(source)?.takeIf { it == Store.ITCH || it == Store.GAMEJOLT }, soundMode = soundMode, onAddSoundtrack = onAddSoundtrack, onCollections = onCollections, source = source,
                 canRandom = random.isNotEmpty(), onRandom = { random.randomOrNull()?.let { onOpen(it.key) } })
         }
         val filters: @Composable () -> Unit = { LibraryFilters(sources, source, onSource, manage) }
@@ -872,17 +902,17 @@ private fun LibraryGrid(
         else if (signInStore != null) item(key = "sign-in:${signInStore.id}", span = { GridItemSpan(maxLineSpan) }) {
             StoreTheme(signInStore) { Box(Modifier.padding(top = 4.dp, bottom = 16.dp)) { SignInCard(signInStore, splashHeight, inert = DevPreview.library != LibraryPreview.OFF) } }
         }
-        else if (split == 0) {
-            if (toggleAt == ToggleAt.TOP) item(key = NOT_INSTALLED_ROW, span = { GridItemSpan(maxLineSpan) }) { toggleRow() }
-            if (visible.isNotEmpty() || toggleAt == ToggleAt.NONE) libraryGrid(visible, empty, tile)
-            if (toggleAt == ToggleAt.BOTTOM) item(key = NOT_INSTALLED_ROW, span = { GridItemSpan(maxLineSpan) }) { toggleRow() }
-        }
+        else if (bounds.isEmpty()) libraryGrid(visible, empty, tile)
         else {
-            libraryGrid(visible.take(split), empty, tile)
-            item(key = NOT_INSTALLED_ROW, span = { GridItemSpan(maxLineSpan) }) {
-                if (toggleAt == ToggleAt.SPLIT) toggleRow() else SectionLabel(stringResource(R.string.stores_section_not_installed))
+            var from = 0
+            for (bound in bounds) {
+                if (bound.index > from) libraryGrid(visible.subList(from, bound.index), empty, tile)
+                item(key = bound.key, span = { GridItemSpan(maxLineSpan) }) {
+                    if (bound.focusable) sectionRow(bound) else SectionLabel(stringResource(R.string.stores_section_not_installed))
+                }
+                from = bound.index
             }
-            libraryGrid(visible.drop(split), empty, tile)
+            if (from < visible.size) libraryGrid(visible.subList(from, visible.size), empty, tile)
         }
         if (trackHits.isNotEmpty()) {
             item(key = "tracks-label", span = { GridItemSpan(maxLineSpan) }) { SectionLabel(stringResource(R.string.soundtracks_tracks_heading)) }
@@ -978,7 +1008,7 @@ private fun LibraryHeader(
         if (!soundMode && !s.shortcutPicker && DevPreview.library == LibraryPreview.OFF) HeaderIconButton(
             stringResource(R.string.library_random), Icons.Filled.Shuffle, "library-random", enabled = canRandom, onClick = onRandom,
         )
-        DisplayButton(ratings = !soundMode)
+        DisplayButton(ratings = !soundMode, storeNames = s.storesView != "list" && showsStoreBadges(source))
         if (!soundMode && xbox) LibraryFilterButton(null, onShowUninstalled, xbox)
         if (collections != null) CollectionsButton(collections)
         SortButton(s, a, ratings = !soundMode)
@@ -1015,6 +1045,7 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
         ) {
             BoxWithConstraints(Modifier.weight(1f)) {
+                val laidOut = maxWidth > 0.dp
                 if (sourceTabsAsMenu(maxWidth, keys.size)) {
                     TabMenu(
                         keys.map { librarySourceChipLabel(it) }, keys.indexOf(source), { onSource(keys[it]) },
@@ -1027,7 +1058,7 @@ internal fun LibraryFilters(sources: List<String>, source: String, onSource: (St
                             val dot = sourceDot(id)
                             androidx.compose.runtime.key(id) {
                                 val reveal = remember { BringIntoViewRequester() }
-                                LaunchedEffect(source) { if (source == id) reveal.bringIntoView() }
+                                LaunchedEffect(source, laidOut) { if (source == id) reveal.scrollIntoView() }
                                 StoreChip(
                                     label = librarySourceChipLabel(id), on = source == id, under = fillShown && highlighted == id, key = id, mark = dot ?: pal.signal,
                                     modifier = Modifier.bringIntoViewRequester(reveal).testTag("library-source-$id")
@@ -1201,13 +1232,17 @@ private fun LibraryArt(e: LibraryEntry, wide: Any?, tall: Any?, download: Downlo
     ArtCard(
         e.title, wide, tall, download, hot, capsule, chip,
         badge = if (showSource) ({
-            val label = favoritesBadge(e) ?: sourceLabel(e.source)
-            val color = (favoritesColours(e) ?: sourceColours(e.source)).dot
-            Spacer(
-                Modifier.align(Alignment.TopStart).size(24.dp)
-                    .background(color, RoundedCornerShape(bottomEnd = 24.dp))
-                    .semantics { contentDescription = label },
-            )
+            if (LibraryDisplay.storeNames) {
+                SourceChip(e.source, small = true, modifier = Modifier.align(Alignment.TopStart).padding(6.dp), label = favoritesBadge(e), colours = favoritesColours(e))
+            } else {
+                val label = favoritesBadge(e) ?: sourceLabel(e.source)
+                val color = (favoritesColours(e) ?: sourceColours(e.source)).dot
+                Spacer(
+                    Modifier.align(Alignment.TopStart).size(24.dp)
+                        .background(color, RoundedCornerShape(bottomEnd = 24.dp))
+                        .semantics { contentDescription = label },
+                )
+            }
         }) else null,
         showDetail = LibraryDisplay.size || LibraryDisplay.ratings || hot,
         inset = e.app != null,
@@ -1526,7 +1561,7 @@ private fun CollectionsButton(store: Store) {
 }
 
 @Composable
-internal fun DisplayButton(ratings: Boolean = false) {
+internal fun DisplayButton(ratings: Boolean = false, storeNames: Boolean = false) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val title = stringResource(R.string.library_display)
@@ -1535,7 +1570,7 @@ internal fun DisplayButton(ratings: Boolean = false) {
         HeaderIconButton(title, Icons.Filled.Visibility, "display") {
             val from = at ?: return@HeaderIconButton
             Steps.ask(StepAsk(
-                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = if (ratings) 5 else 4,
+                anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = 4 + (if (ratings) 1 else 0) + (if (storeNames) 1 else 0),
                 handle = { Icon(Icons.Filled.Visibility, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
                 StepTitle(title)
@@ -1562,6 +1597,10 @@ internal fun DisplayButton(ratings: Boolean = false) {
                         stringResource(R.string.library_display_ratings), selected = LibraryDisplay.ratings, enabled = open,
                         modifier = Modifier.fillMaxWidth().stepItem(4),
                     ) { LibraryDisplay.toggleRatings(ctx) }
+                    if (storeNames) StepChoice(
+                        stringResource(R.string.library_display_store_names), selected = LibraryDisplay.storeNames, enabled = open,
+                        modifier = Modifier.fillMaxWidth().stepItem(if (ratings) 5 else 4),
+                    ) { LibraryDisplay.toggleStoreNames(ctx) }
                 }
             })
         }

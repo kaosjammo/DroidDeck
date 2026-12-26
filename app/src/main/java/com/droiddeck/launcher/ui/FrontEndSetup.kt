@@ -104,7 +104,6 @@ private val LAUNCHER_TAB = SettingsSection.LAUNCHER.ordinal
 private val DEVELOPER_TAB = SettingsSection.DEVELOPER.ordinal
 
 internal object SetupTabs {
-    var openLauncher = false
     var focusTabs = false
     var openOverview = false
     var openSection by mutableStateOf<SettingsSection?>(null)
@@ -230,12 +229,11 @@ internal fun SetupPanel(
     val tabs = SettingsSection.entries.map { stringResource(it.title) }
     val launcherTabLayout = rememberLauncherTabLayout()
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
-    var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: if (SetupTabs.openLauncher) LAUNCHER_TAB else OVERVIEW_TAB) }
+    var tab by rememberSaveable { mutableStateOf(SetupTabs.openSection?.ordinal ?: OVERVIEW_TAB) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var logsRefresh by remember { mutableStateOf(0) }
     var deleteSessionLogs by remember { mutableStateOf<java.io.File?>(null) }
-    SetupTabs.openLauncher = false
     if (SetupTabs.openOverview) { tab = OVERVIEW_TAB; SetupTabs.openOverview = false }
     LaunchedEffect(SetupTabs.openSection) {
         SetupTabs.openSection?.let { tab = it.ordinal; searching = false; query = "" }
@@ -912,8 +910,6 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             listOf(
                 com.droiddeck.launcher.core.BackgroundAppLimit.OFF to stringResource(R.string.game_env_off),
                 4 to stringResource(R.string.setup_bg_limit_4),
-                1 to stringResource(R.string.setup_bg_limit_1),
-                0 to stringResource(R.string.setup_bg_limit_0),
             ),
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit, sideBySide = true,
@@ -968,13 +964,18 @@ private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
     FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
+internal fun windowsComponentsKey(game: com.droiddeck.launcher.frontend.Library.SteamGame?): String? = game?.takeIf {
+    if (it.library == com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT) it.shortcutDirect
+    else it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0
+}?.profileKey
+
 @Composable
 internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame? = null, hopRail: String = "games") {
     val columns = if (LocalNarrowPane.current) 2 else 3
     val controller = a.controller
     val context = androidx.compose.ui.platform.LocalContext.current
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-    val wincompKey = game?.takeIf { it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0 }?.profileKey
+    val wincompKey = windowsComponentsKey(game)
     val frameGenProfileKey = game?.profileKey?.takeIf { it.isNotBlank() }
     var gameFrameGenMode by remember(frameGenProfileKey) {
         mutableStateOf(frameGenProfileKey?.let {
@@ -1098,6 +1099,11 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 }
             }
         }
+        if (com.droiddeck.launcher.core.RedmagicPerformance.supported(context)) add { m ->
+            RedmagicPerformanceCard(host, frameGenProfileKey, s.adbPaired, m) { value, onClick ->
+                SettingCard(stringResource(R.string.redmagic_perf_title), value, "card:redmagic-perf", Modifier.fillMaxSize(), onClick)
+            }
+        }
         if (controller != null) add { m -> SettingCard(stringResource(R.string.setup_card_controls), stringResource(R.string.setup_card_controls_hint), "card:controls", m, controller.onMapping) }
         if (steamCard != null) add(steamCard)
         val cardStore = com.droiddeck.launcher.stores.Store.byId(game?.source.orEmpty())?.takeIf { it == com.droiddeck.launcher.stores.Store.EPIC || it == com.droiddeck.launcher.stores.Store.GOG }
@@ -1135,7 +1141,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val opened = wincompOpen
     if (opened != null && wincompKey != null && game != null) WinComponentsDialog(
         wincompKey, game.name, game.gameFiles, opened, compat = game.protonPrefix,
-        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED },
+        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED && game.library != com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT },
         game = game,
     ) { wincompOpen = null }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
