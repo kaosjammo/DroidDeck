@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.droiddeck.launcher.R
@@ -158,8 +159,9 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
     val headset = nativeXr || (glasses.present && glasses.canControl)
     val drop = rememberDropSheetState()
     LaunchedEffect(headset) { if (!headset && (drop.open || drop.shown)) drop.reset() }
+    val thawFocused = remember { mutableStateOf(false) }
     LiftHero(
-        key = "steam", tabs = tabs,
+        key = "steam", tabs = tabs, downStays = { thawFocused.value },
         drop = drop.takeIf { headset },
         overlay = { lifted ->
             if (headset) DropSheet(
@@ -240,7 +242,7 @@ internal fun SteamHome(s: FrontEndState, a: FrontEndActions, modifier: Modifier)
                 val hibernated = s.frozenSessions.firstOrNull { it.auto }
                 if (hibernated != null) PrimaryButton(
                     stringResource(R.string.frozen_thaw_game, hibernated.name), enabled = !s.busy && !s.sessionRunning, main = true, large = true,
-                    icon = Icons.Outlined.Restore, modifier = Modifier.testTag("thaw-hibernated"), onClick = { a.onThawSlot(hibernated.id) },
+                    icon = Icons.Outlined.Restore, modifier = Modifier.onFocusChanged { thawFocused.value = it.hasFocus }.testTag("thaw-hibernated"), onClick = { a.onThawSlot(hibernated.id) },
                 )
                 CompositionLocalProvider(LocalRingBeckon provides (hibernated == null)) {
                     PrimaryButton(stringResource(R.string.games_play_steam), enabled = !s.busy, main = hibernated == null, large = true, icon = Icons.Filled.PlayArrow, modifier = Modifier.testTag("play-steam"), onClick = click)

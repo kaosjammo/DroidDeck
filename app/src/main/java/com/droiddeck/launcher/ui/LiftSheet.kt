@@ -188,6 +188,7 @@ internal fun LiftHero(
     rows: @Composable (tab: String) -> Unit,
     modifier: Modifier = Modifier,
     downOpens: Boolean = true,
+    downStays: () -> Boolean = { false },
     onOpenChange: (Boolean) -> Unit = {},
     start: Dp = 44.dp,
     bottom: Dp = 44.dp,
@@ -597,7 +598,7 @@ internal fun LiftHero(
                     .hoverable(playSrc)
                     .onPreviewKeyEvent { e ->
                         val k = e.nativeKeyEvent
-                        if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) false
+                        if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || downStays()) false
                         else {
                             if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) {
                                 if (open) runCatching { chipFocus[tab].requestFocus() }

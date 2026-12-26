@@ -2208,8 +2208,7 @@ class SessionService : Service() {
                 if (savingGen != gen) return
                 if (gen == sessionGen && SessionState.running && failure == null) {
                     savedSlot = slot
-                    if (outcome == AutomaticSave.Outcome.THAW) SessionState.autoThawSlot = slot
-                    if (outcome == AutomaticSave.Outcome.STOP) hibernatedSlot = slot
+                    if (outcome == AutomaticSave.Outcome.THAW || outcome == AutomaticSave.Outcome.STOP) hibernatedSlot = slot
                 }
                 snapshotSaving = false
                 automaticSave = null
