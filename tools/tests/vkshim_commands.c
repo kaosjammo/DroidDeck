@@ -1763,6 +1763,46 @@ static void shared_memory(void) {
   broker_up = 0;
 }
 
+static void a_cancelled_save_keeps_shared_memory(void) {
+  replacement = memfd_create("shared", MFD_CLOEXEC);
+  struct stat sb;
+  assert(replacement >= 0 && !fstat(replacement, &sb));
+  uint64_t key = dmabuf_identity((uint64_t)sb.st_ino);
+  down.vkGetMemoryFdKHR = memory_fd;
+  struct shim_steer handle = {.handle = 43};
+  VkExportMemoryAllocateInfo exports = {.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+  VkImportMemoryFdInfoKHR imports = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, .fd = -1}, again = {0};
+  VkMemoryAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &exports};
+  struct rec_vkAllocateMemory allocation = {.pAllocateInfo = &info};
+  struct shim_rec *r = (struct shim_rec *)&allocation;
+  r->made = &handle;
+  r->nmade = 1;
+  struct obj_state *st = state_get(handle.handle, 1);
+
+  st->export_ino = key;
+  shared_keep(r, st);
+  assert(st->shared_fd);
+  assert(shared_again(r, st, &again) == 1 && !st->shared_fd);
+  assert(info.pNext == &again && again.pNext == &exports && import_ino_of(&again, NULL) == key);
+  close(again.fd);
+  info.pNext = &imports;
+  st->export_ino = 0;
+  r->import_ino = key;
+  again = (VkImportMemoryFdInfoKHR){0};
+  shared_keep(r, st);
+  assert(shared_again(r, st, &again) == 1 && !again.sType && import_ino_of(&imports, NULL) == key);
+  close(imports.fd);
+
+  shared_keep(r, st);
+  int held = st->shared_fd - 1;
+  st->in_place = 1;
+  assert(!shared_again(r, st, &again) && !st->shared_fd && fcntl(held, F_GETFD) < 0);
+  r->import_ino = key + 1;
+  shared_keep(r, st);
+  assert(!st->shared_fd);
+  close(replacement);
+}
+
 static void memory_total(void) {
   uint64_t before = ddsnap_vk_control.memory;
   uint64_t handles[] = {0x7001, 0x7002};
@@ -2744,6 +2784,7 @@ int main(void) {
   queue_replay(0);
   queue_replay(1);
   shared_memory();
+  apart(a_cancelled_save_keeps_shared_memory);
   swapchain_replay(0);
   swapchain_replay(1);
   pipelines_outlive_modules();
