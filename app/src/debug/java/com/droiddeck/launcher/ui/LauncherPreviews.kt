@@ -372,6 +372,7 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("npu-flow") { NpuFlowPreview() },
     PreviewCase("npu-resolution") { NpuResolutionPreview() },
     PreviewCase("steam-tab") { Launcher("steam") },
+    PreviewCase("steam-tab-hibernated") { PreviewHost { FrontEndScreen(sampleState(navigate = "steam", frozen = samplePicture()), sampleActions) } },
     PreviewCase("steam-tab-signed-in") {
         PreviewHost { FrontEndScreen(sampleState(navigate = "steam", offlineAccount = ""), sampleActions) }
     },
