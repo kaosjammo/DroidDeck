@@ -1,4 +1,30 @@
 // The driver sees the caller's storage on record and the shim's saved values on replay.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#ifdef SYS_membarrier
+#include <linux/membarrier.h>
+#endif
+static int fail_membarrier_mode;
+static int mock_gate_barrier(int cmd) {
+#ifdef SYS_membarrier
+  if (fail_membarrier_mode == 1 && cmd != MEMBARRIER_CMD_GLOBAL) {
+    errno = EPERM;
+    return -1;
+  }
+  if (fail_membarrier_mode == 2) {
+    errno = EPERM;
+    return -1;
+  }
+  return (int)syscall(SYS_membarrier, cmd, 0, 0);
+#else
+  (void)cmd;
+  errno = ENOSYS;
+  return -1;
+#endif
+}
+#define VKSHIM_GATE_BARRIER(cmd) mock_gate_barrier(cmd)
 #include "vkshim.c"
 #include <assert.h>
 #include <sys/wait.h>
@@ -2194,6 +2220,29 @@ static void concurrent_gates(void) {
   }
 }
 
+static void gate_membarrier_fallback(void) {
+  for (int fail_mode = 1; fail_mode <= 2; fail_mode++) {
+    fail_membarrier_mode = 0;
+    gate_register();
+    if (!__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE)) continue;
+    fail_membarrier_mode = fail_mode;
+    pthread_t workers[2];
+    workers_ready = workers_stop = 0;
+    for (int i = 0; i < 2; i++) assert(!pthread_create(&workers[i], NULL, gate_worker, NULL));
+    while (workers_ready < 2) sched_yield();
+    assert(!gate_close(1000));
+    assert(!__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE));
+    assert(!workers_inside);
+    gate_open();
+    assert(!gate_close(1000));
+    assert(!workers_inside);
+    gate_open();
+    workers_stop = 1;
+    for (int i = 0; i < 2; i++) assert(!pthread_join(workers[i], NULL));
+    fail_membarrier_mode = 0;
+  }
+}
+
 static VkDevice test_device = (VkDevice)4;
 static VkCommandPool test_pool = (VkCommandPool)5;
 static VkQueue test_queue = (VkQueue)6;
@@ -2217,8 +2266,33 @@ static VkResult create_test_pool(VkDevice dev, const VkCommandPoolCreateInfo *in
 }
 
 static void destroy_test_pool(VkDevice dev, VkCommandPool pool, const VkAllocationCallbacks *alloc) {}
-static VkResult submit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence) { return mock_result; }
-static VkResult submit2(VkQueue queue, uint32_t count, const VkSubmitInfo2 *info, VkFence fence) { return mock_result; }
+static int rebegin_in_submit;
+static VkCommandBuffer rebegin_target;
+static void *rebegin_on_worker(void *unused) {
+  assert(!CALL(vkResetCommandBuffer)(rebegin_target, 0));
+  assert(!CALL(vkBeginCommandBuffer)(rebegin_target, &once));
+  CALL(vkCmdDraw)(rebegin_target, 3, 1, draws % 256, 0);
+  return NULL;
+}
+
+static VkResult submit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence) {
+  if (rebegin_in_submit) {
+    rebegin_in_submit = 0;
+    pthread_t t;
+    assert(!pthread_create(&t, NULL, rebegin_on_worker, NULL));
+    assert(!pthread_join(t, NULL));
+  }
+  return mock_result;
+}
+static VkResult submit2(VkQueue queue, uint32_t count, const VkSubmitInfo2 *info, VkFence fence) {
+  if (rebegin_in_submit) {
+    rebegin_in_submit = 0;
+    pthread_t t;
+    assert(!pthread_create(&t, NULL, rebegin_on_worker, NULL));
+    assert(!pthread_join(t, NULL));
+  }
+  return mock_result;
+}
 static VkResult reset_fences(VkDevice dev, uint32_t count, const VkFence *fences) { return mock_result; }
 
 static void command_driver(void) {
@@ -2260,30 +2334,22 @@ static void fill_half_table(void) {
   assert(scap && scount == scap / 2);
 }
 
-static void transient_rebegin(void) {
+static void one_time_rebegin(void) {
   command_driver();
   VkCommandBuffer cb = primary[0];
   struct obj_state *st = cb_state(cb);
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
+  assert(st->one_time && st->commands && shim_cb_cached((uintptr_t)cb) == st->commands);
   assert(!CALL(vkBeginCommandBuffer)(cb, &reusable));
-  assert(!open_transient_cbs && !tls_unrecorded_cb && st->commands);
+  assert(!st->one_time && st->commands && shim_cb_cached((uintptr_t)cb) == st->commands);
   CALL(vkCmdDraw)(cb, 3, 1, 0, 0);
   assert(st->commands->first);
   assert(!CALL(vkEndCommandBuffer)(cb));
+  assert(!shim_cb_cached((uintptr_t)cb));
   struct shim_rec *recorded = st->begin;
   mock_result = VK_ERROR_OUT_OF_HOST_MEMORY;
   assert(CALL(vkBeginCommandBuffer)(cb, &once) == mock_result);
-  assert(st->begin == recorded && st->ended && st->commands->first);
-  mock_result = VK_SUCCESS;
-  assert(!CALL(vkBeginCommandBuffer)(cb, &once));
-  draining_cbs = 1;
-  assert(!CALL(vkBeginCommandBuffer)(cb, &once));
-  draining_cbs = 0;
-  assert(!open_transient_cbs && !tls_unrecorded_cb && st->commands);
-  assert(!CALL(vkBeginCommandBuffer)(cb, &once));
-  mock_result = VK_ERROR_OUT_OF_HOST_MEMORY;
-  assert(CALL(vkBeginCommandBuffer)(cb, &once) == mock_result);
-  assert(!open_transient_cbs && !tls_unrecorded_cb && !st->transient_open && !st->begin && !recs_incomplete);
+  assert(st->begin == recorded && st->ended && st->commands->first && !st->one_time);
   mock_result = VK_SUCCESS;
   for (int copy = 0; copy < 2; copy++) {
     assert(!CALL(vkBeginCommandBuffer)(cb, &once));
@@ -2291,14 +2357,12 @@ static void transient_rebegin(void) {
     else fail_record = 1;
     assert(!CALL(vkBeginCommandBuffer)(cb, &reusable));
     assert(!fail_chunk && !fail_record && recs_incomplete);
-    assert(!open_transient_cbs && !tls_unrecorded_cb && !st->transient_open && !st->begin);
+    assert(!shim_cb_cached((uintptr_t)cb) && !st->one_time && !st->begin && !st->commands);
     recs_incomplete = 0;
   }
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
   recs_incomplete = 1;
-  uint64_t started = now_ns();
-  assert(checkpoint() == -1 && !gate_stop && !draining_cbs && !released);
-  assert(now_ns() - started < 1000000000ULL);
+  assert(checkpoint() == -1 && !gate_stop && !released);
 }
 
 static void *end_own_buffer(void *unused) {
@@ -2314,7 +2378,7 @@ static void *end_other_buffer(void *unused) {
 
 static void *share_buffer(void *unused) {
   CALL(vkCmdDraw)(primary[0], 3, 1, 1, 0);
-  assert(shim_transient_cached((uintptr_t)primary[0]));
+  assert(shim_cb_cached((uintptr_t)primary[0]) == cb_state(primary[0])->commands);
   return NULL;
 }
 
@@ -2329,7 +2393,7 @@ static void on_worker(void *(*run)(void *)) {
   assert(!pthread_join(thread, NULL));
 }
 
-static void transient_threads(void) {
+static void cb_cache_threads(void) {
   command_driver();
   VkCommandBuffer cb = primary[0];
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
@@ -2337,27 +2401,30 @@ static void transient_threads(void) {
   assert(!CALL(vkBeginCommandBuffer)(secondary_cb, &once));
   assert(!CALL(vkEndCommandBuffer)(secondary_cb));
   on_worker(end_own_buffer);
-  assert(cb_epoch == epoch && shim_transient_cached((uintptr_t)cb));
+  assert(cb_epoch == epoch);
+  assert(!CALL(vkBeginCommandBuffer)(cb, &once));
+  epoch = cb_epoch;
+  on_worker(end_own_buffer);
+  assert(cb_epoch == epoch && shim_cb_cached((uintptr_t)cb) == cb_state(cb)->commands);
   pthread_mutex_lock(&recs_lock);
   CALL(vkCmdDraw)(cb, 3, 1, 0, 0);
   pthread_mutex_unlock(&recs_lock);
   on_worker(end_other_buffer);
   epoch++;
-  assert(cb_epoch == epoch && !shim_transient_cached((uintptr_t)cb));
+  assert(cb_epoch == epoch && !shim_cb_cached((uintptr_t)cb));
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
   on_worker(share_buffer);
   assert(!CALL(vkEndCommandBuffer)(cb));
   epoch++;
-  assert(cb_epoch == epoch && !tls_unrecorded_cb);
+  assert(cb_epoch == epoch && !tls_cb_handle);
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
   on_worker(free_other_buffer);
   epoch++;
-  assert(cb_epoch == epoch && !shim_transient_cached((uintptr_t)cb));
-  assert(open_transient_cbs == 1);
+  assert(cb_epoch == epoch && !shim_cb_cached((uintptr_t)cb));
   assert(!CALL(vkBeginCommandBuffer)(primary[2], &once));
   down.vkDestroyDevice = destroy_device;
   CALL(vkDestroyDevice)(test_device, NULL);
-  assert(!open_transient_cbs && !tls_unrecorded_cb && !hget((uintptr_t)primary[2]));
+  assert(!tls_cb_handle && !hget((uintptr_t)primary[2]));
 }
 
 static void submit_edges(void) {
@@ -2376,16 +2443,16 @@ static void submit_edges(void) {
   VkSubmitInfo2 si2 = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1,
                        .pCommandBufferInfos = &cmd, .signalSemaphoreInfoCount = 2, .pSignalSemaphoreInfos = signals};
   fill_half_table();
-  no_heap = 1;
   assert(!CALL(vkBeginCommandBuffer)(cb, &once));
+  no_heap = 1;
   mock_result = VK_ERROR_OUT_OF_HOST_MEMORY;
   assert(CALL(vkEndCommandBuffer)(cb) == mock_result);
   assert(CALL(vkResetCommandBuffer)(cb, 0) == mock_result);
   assert(CALL(vkResetCommandPool)(test_device, test_pool, 0) == mock_result);
-  assert(open_transient_cbs == 1 && !cb_state(cb)->ended && shim_transient_cached((uintptr_t)cb));
+  assert(cb_state(cb)->one_time && !cb_state(cb)->ended && shim_cb_cached((uintptr_t)cb) == cb_state(cb)->commands);
   mock_result = VK_SUCCESS;
   assert(!CALL(vkEndCommandBuffer)(cb));
-  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL) && !open_transient_cbs);
+  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL) && !cb_state(cb)->begin && !cb_state(cb)->commands);
   assert(!CALL(vkQueueSubmit)(test_queue, 0, NULL, fence) && fs->in_flight);
   mock_result = VK_ERROR_OUT_OF_HOST_MEMORY;
   assert(CALL(vkResetFences)(test_device, 1, &fence) == mock_result && fs->in_flight);
@@ -2401,8 +2468,8 @@ static void submit_edges(void) {
   si2.pSignalSemaphoreInfos = NULL;
   assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL));
   assert(!CALL(vkQueueSubmit2)(test_queue, 1, &si2, NULL));
-  shim_submitted(1, NULL, NULL);
-  shim_submitted2(1, NULL, NULL);
+  shim_submitted(NULL, 1, NULL, NULL, VK_SUCCESS);
+  shim_submitted2(NULL, 1, NULL, NULL, VK_SUCCESS);
   shim_fences_reset(1, NULL);
   shim_cb_end(NULL);
   shim_cb_reset(NULL);
@@ -2411,7 +2478,32 @@ static void submit_edges(void) {
   no_heap = 0;
 }
 
-static void transient_lifetime(void) {
+static void submit_race_generation(void) {
+  command_driver();
+  VkCommandBuffer a = primary[0], b = primary[1];
+  VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &a};
+  VkCommandBufferSubmitInfo cbi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = b};
+  VkSubmitInfo2 si2 = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1, .pCommandBufferInfos = &cbi};
+  assert(!CALL(vkBeginCommandBuffer)(a, &once));
+  CALL(vkCmdDraw)(a, 3, 1, 0, 0);
+  assert(!CALL(vkEndCommandBuffer)(a));
+  rebegin_target = a;
+  rebegin_in_submit = 1;
+  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL));
+  assert(!rebegin_in_submit && cb_state(a)->begin && cb_state(a)->commands && cb_state(a)->commands->first);
+  assert(cb_state(a)->one_time && !cb_state(a)->ended);
+
+  assert(!CALL(vkBeginCommandBuffer)(b, &once));
+  CALL(vkCmdDraw)(b, 3, 1, 2, 0);
+  assert(!CALL(vkEndCommandBuffer)(b));
+  rebegin_target = b;
+  rebegin_in_submit = 1;
+  assert(!CALL(vkQueueSubmit2)(test_queue, 1, &si2, NULL));
+  assert(!rebegin_in_submit && cb_state(b)->begin && cb_state(b)->commands && cb_state(b)->commands->first);
+  assert(cb_state(b)->one_time && !cb_state(b)->ended);
+}
+
+static void one_time_lifetime(void) {
   command_driver();
   VkCommandBuffer a = primary[0], b = primary[1];
   VkFence fence = (VkFence)7;
@@ -2427,110 +2519,82 @@ static void transient_lifetime(void) {
   VkSubmitInfo2 si2 = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = 1,
                        .pCommandBufferInfos = &cb, .signalSemaphoreInfoCount = 1, .pSignalSemaphoreInfos = &signal};
   unsigned char data[8192] = {[8191] = 42};
-  fill_half_table();
-  no_heap = 1;
   assert(!CALL(vkBeginCommandBuffer)(a, &once));
   assert(!CALL(vkBeginCommandBuffer)(b, &once));
-  assert(open_transient_cbs == 2 && shim_transient_cached((uintptr_t)b));
+  assert(shim_cb_cached((uintptr_t)b) == cb_state(b)->commands);
   pthread_mutex_lock(&recs_lock);
   CALL(vkCmdDraw)(b, 3, 1, 0, 0);
   pthread_mutex_unlock(&recs_lock);
   CALL(vkCmdUpdateBuffer)(a, (VkBuffer)9, 0, sizeof(data), data);
-  assert(shim_transient_cached((uintptr_t)a));
+  assert(shim_cb_cached((uintptr_t)a) == cb_state(a)->commands);
   CALL(vkCmdDraw)(b, 3, 1, 1, 0);
-  assert(shim_transient_cached((uintptr_t)b) && draws == 2 && updates == 1);
+  assert(shim_cb_cached((uintptr_t)b) == cb_state(b)->commands && draws == 2 && updates == 1);
   assert(CALL(vkCmdSetPerformanceMarkerINTEL)(b, NULL) == VK_ERROR_UNKNOWN);
-  assert(!cb_state(a)->begin && !cb_state(b)->commands && !recs_incomplete);
-  assert(!CALL(vkEndCommandBuffer)(b) && !tls_unrecorded_cb);
-  assert(!CALL(vkEndCommandBuffer)(a) && open_transient_cbs == 2);
+  assert(cb_state(a)->begin && cb_state(b)->commands && !recs_incomplete);
+  assert(!CALL(vkEndCommandBuffer)(b) && !tls_cb_handle);
+  assert(!CALL(vkEndCommandBuffer)(a));
   mock_result = VK_ERROR_OUT_OF_HOST_MEMORY;
   assert(CALL(vkQueueSubmit)(test_queue, 1, &si, fence) == mock_result);
-  assert(open_transient_cbs == 2 && !fs->in_flight && !ss->pending_max);
+  assert(cb_state(a)->begin && !fs->in_flight && !ss->pending_max);
   mock_result = VK_SUCCESS;
   assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, fence));
-  assert(open_transient_cbs == 1 && fs->in_flight && ss->pending_max == 42);
+  assert(!cb_state(a)->begin && cb_state(b)->begin && fs->in_flight && ss->pending_max == 42);
   assert(!CALL(vkResetFences)(test_device, 1, &fence) && !fs->in_flight);
-  assert(!CALL(vkResetCommandBuffer)(a, 0) && open_transient_cbs == 1);
+  assert(!CALL(vkResetCommandBuffer)(a, 0) && cb_state(b)->begin);
   assert(!CALL(vkQueueSubmit2KHR)(test_queue, 1, &si2, fence));
-  assert(!open_transient_cbs && fs->in_flight && ss->pending_max == 53);
+  assert(!cb_state(b)->begin && fs->in_flight && ss->pending_max == 53);
   assert(!CALL(vkBeginCommandBuffer)(a, &once));
   assert(!CALL(vkEndCommandBuffer)(a));
-  assert(!CALL(vkBeginCommandBuffer)(a, &once) && open_transient_cbs == 1);
-  assert(!CALL(vkResetCommandBuffer)(a, 0) && !open_transient_cbs && !tls_unrecorded_cb);
+  assert(!CALL(vkBeginCommandBuffer)(a, &once) && cb_state(a)->one_time);
+  assert(!CALL(vkResetCommandBuffer)(a, 0) && !cb_state(a)->begin && !tls_cb_handle);
   assert(!CALL(vkBeginCommandBuffer)(a, &once));
   assert(!CALL(vkBeginCommandBuffer)(b, &once));
-  assert(!CALL(vkResetCommandPool)(test_device, test_pool, 0) && !open_transient_cbs && !tls_unrecorded_cb);
+  assert(!CALL(vkResetCommandPool)(test_device, test_pool, 0) && !cb_state(a)->begin && !cb_state(b)->begin && !tls_cb_handle);
   assert(!CALL(vkBeginCommandBuffer)(a, &once));
-  no_heap = 0;
   pthread_t thread;
   assert(!pthread_create(&thread, NULL, record_reusable, NULL));
   assert(!pthread_join(thread, NULL));
-  assert(!shim_transient_cached((uintptr_t)a) && !open_transient_cbs);
+  assert(!shim_cb_cached((uintptr_t)a) && !cb_state(a)->one_time);
   CALL(vkCmdDraw)(a, 3, 1, 2, 0);
   assert(cb_state(a)->commands->first && !recs_incomplete);
   assert(!CALL(vkBeginCommandBuffer)(b, &once));
   CALL(vkFreeCommandBuffers)(test_device, test_pool, 1, &b);
-  assert(!open_transient_cbs && !tls_unrecorded_cb);
+  assert(!tls_cb_handle);
   assert(!CALL(vkBeginCommandBuffer)(primary[2], &once));
   CALL(vkDestroyCommandPool)(test_device, test_pool, NULL);
-  assert(!open_transient_cbs && !tls_unrecorded_cb && !hget((uintptr_t)a));
+  assert(!tls_cb_handle && !hget((uintptr_t)a));
 }
 
-static _Atomic int producer_ready;
-
-static void *producer(void *unused) {
-  assert(!CALL(vkBeginCommandBuffer)(primary[0], &once));
-  producer_ready = 1;
-  while (!draining_cbs) sched_yield();
-  assert(!CALL(vkBeginCommandBuffer)(primary[1], &once));
-  assert(cb_state(primary[1])->commands);
-  CALL(vkCmdDraw)(primary[1], 3, 1, 1, 0);
-  assert(!CALL(vkEndCommandBuffer)(primary[1]));
-  CALL(vkCmdDraw)(primary[0], 3, 1, 2, 0);
-  assert(!CALL(vkEndCommandBuffer)(primary[0]));
-  VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = primary};
-  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL));
-  return NULL;
-}
-
-static void drain_and_replay(void) {
+static void open_one_time_checkpoint_and_replay(void) {
   gate_register();
   command_driver();
+  down.vkCmdPipelineBarrier2 = barrier;
   assert(!CALL(vkBeginCommandBuffer)(secondary_cb, &once));
   CALL(vkCmdDraw)(secondary_cb, 3, 1, 0, 0);
   assert(!CALL(vkEndCommandBuffer)(secondary_cb));
-  assert(!CALL(vkBeginCommandBuffer)(primary[2], &reusable));
+  assert(!CALL(vkBeginCommandBuffer)(primary[0], &once));
+  CALL(vkCmdDraw)(primary[0], 3, 1, 1, 0);
+  assert(!CALL(vkBeginCommandBuffer)(primary[1], &once));
   unsigned char data[8192] = {[8191] = 42};
-  CALL(vkCmdUpdateBuffer)(primary[2], VK_NULL_HANDLE, 0, sizeof(data), data);
+  CALL(vkCmdUpdateBuffer)(primary[1], VK_NULL_HANDLE, 0, sizeof(data), data);
   data[8191] = 0;
+  assert(!CALL(vkEndCommandBuffer)(primary[1]));
+  assert(!CALL(vkBeginCommandBuffer)(primary[2], &once));
+  VkMemoryBarrier2 memory = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT};
+  VkDependencyInfo dep = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &memory};
+  CALL(vkCmdPipelineBarrier2)(primary[2], &dep);
   assert(!CALL(vkEndCommandBuffer)(primary[2]));
-  assert(!open_transient_cbs && cb_state(secondary_cb)->commands && cb_state(primary[2])->commands);
-  pthread_t thread;
-  assert(!pthread_create(&thread, NULL, producer, NULL));
-  while (!producer_ready) sched_yield();
-  assert(open_transient_cbs == 1);
-  assert(!checkpoint() && released && !draining_cbs && !open_transient_cbs);
-  assert(!pthread_join(thread, NULL));
-  assert(draws == 3 && updates == 1);
-  draws = 0;
+  VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &primary[2]};
+  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL));
+  assert(!cb_state(primary[2])->begin && cb_state(primary[0])->begin && cb_state(primary[1])->begin);
+  uint64_t started = now_ns();
+  assert(!checkpoint() && released);
+  assert(now_ns() - started < 1000000000ULL);
+  assert(draws == 2 && updates == 1 && barriers == 1);
+  draws = updates = barriers = 0;
   assert(!restore(1));
   gate_open();
-  assert(draws == 2 && updates == 2 && !recs_incomplete);
-}
-
-static void stale_transient(void) {
-  command_driver();
-  assert(!CALL(vkBeginCommandBuffer)(primary[0], &once));
-  assert(!CALL(vkEndCommandBuffer)(primary[0]));
-  assert(!CALL(vkBeginCommandBuffer)(primary[1], &once));
-  assert(checkpoint() == -1 && !released && !gate_stop && !draining_cbs && open_transient_cbs == 2);
-  CALL(vkCmdDraw)(primary[1], 3, 1, 0, 0);
-  assert(!CALL(vkResetCommandBuffer)(primary[1], 0));
-  assert(!CALL(vkResetCommandBuffer)(primary[0], 0));
-  assert(!CALL(vkBeginCommandBuffer)(primary[0], &once) && open_transient_cbs == 1);
-  assert(!CALL(vkResetCommandBuffer)(primary[0], 0) && !open_transient_cbs);
-  assert(!checkpoint() && released && !restore(1));
-  gate_open();
+  assert(draws == 2 && updates == 1 && barriers == 0 && !recs_incomplete);
 }
 
 static VkResult map_test(VkDevice dev, VkDeviceMemory mem, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **out) {
@@ -2634,12 +2698,13 @@ static void direct_state(void) {
 
 int main(void) {
   apart(concurrent_gates);
-  apart(transient_rebegin);
-  apart(transient_threads);
+  apart(gate_membarrier_fallback);
+  apart(one_time_rebegin);
+  apart(cb_cache_threads);
   apart(submit_edges);
-  apart(transient_lifetime);
-  apart(drain_and_replay);
-  apart(stale_transient);
+  apart(submit_race_generation);
+  apart(one_time_lifetime);
+  apart(open_one_time_checkpoint_and_replay);
   apart(direct_state);
   memory_total();
   aligned_heap();

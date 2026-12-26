@@ -383,10 +383,18 @@ STATEFUL = {
     'vkGetDeviceQueue', 'vkGetDeviceQueue2', 'vkEnumeratePhysicalDevices', 'vkGetSwapchainImagesKHR',
 }
 
+SUBMIT_BEFORE = {
+    'vkQueueSubmit': 'shim_submit_begin(&snap, submitCount, pSubmits)',
+    'vkQueueSubmit2': 'shim_submit2_begin(&snap, submitCount, pSubmits)',
+}
+
+SUBMIT_AFTER = {
+    'vkQueueSubmit': 'shim_submitted(&snap, submitCount, pSubmits, fence, res)',
+    'vkQueueSubmit2': 'shim_submitted2(&snap, submitCount, pSubmits, fence, res)',
+}
+
 # Only replayable calls need to keep arguments beyond the return to the application.
 AFTER = {
-    'vkQueueSubmit': 'shim_submitted(submitCount, pSubmits, fence)',
-    'vkQueueSubmit2': 'shim_submitted2(submitCount, pSubmits, fence)',
     'vkResetFences': 'shim_fences_reset(fenceCount, pFences)',
     'vkEndCommandBuffer': 'shim_cb_end(commandBuffer)',
     'vkResetCommandBuffer': 'shim_cb_reset(commandBuffer)',
@@ -589,23 +597,13 @@ for n in core_names:
     call = f'down.{n}({", ".join(call_args)})'
     invoke = call if c.ret == 'void' else f'{c.ret} res = {call}'
     res = 'res' if c.ret == 'VkResult' else 'VK_SUCCESS'
-    if n == 'vkBeginCommandBuffer':
-        out_c.append(f'  {invoke};')
-        out_c.append(f'  if (!shim_begin_needs_record({owner}, pBeginInfo, res)) {{')
-        out_c.append('    shim_leave();')
-        out_c.append('    return res;')
-        out_c.append('  }')
+    if n in SUBMIT_BEFORE:
+        out_c.append('  struct shim_submit_snap snap;')
+        out_c.append(f'  {SUBMIT_BEFORE[n]};')
     if copies(c):
         if k == 'CMD':
             out_c.append('  struct shim_commands *commands;')
-            out_c.append('  struct shim_command *record;')
-            out_c.append(f'  if (shim_transient_cached({owner}) ||')
-            out_c.append(f'      !shim_cmd_new(SHIM_{n}, sizeof(struct rec_{n}), {owner}, &commands, &record)) {{')
-            out_c.append(f'    {invoke};')
-            out_c.append('    shim_leave();')
-            out_c.append('    return;' if c.ret == 'void' else '    return res;')
-            out_c.append('  }')
-            out_c.append(f'  struct rec_{n} *r = (struct rec_{n} *)record;')
+            out_c.append(f'  struct rec_{n} *r = shim_cmd_new(SHIM_{n}, sizeof(*r), {owner}, &commands);')
         else:
             out_c.append(f'  struct rec_{n} *r = shim_rec_new(SHIM_{n}, sizeof(*r), {owner});')
         out_c.append('  if (r) {')
@@ -615,8 +613,9 @@ for n in core_names:
     if k == 'CREATE' or n in HANDS_OUT:
         out_c.append('  shim_create_begin(r ? &r->base : NULL);')
     down_at = len(out_c)
-    if n != 'vkBeginCommandBuffer':
-        out_c.append(f'  {invoke};')
+    out_c.append(f'  {invoke};')
+    if n in SUBMIT_AFTER:
+        out_c.append(f'  {SUBMIT_AFTER[n]};')
     if n in AFTER:
         checks = ['res == VK_SUCCESS'] if c.ret == 'VkResult' else []
         if n in AFTER_REQUIRES:
@@ -651,10 +650,10 @@ for n in core_names:
         elif c.params and resolve(first_t) in handles:
             out_c.insert(down_at, f'  {{ uint64_t h = (uint64_t)(uintptr_t){first}; shim_destroyed(0, &h, sizeof(h), 1); }}')
     elif k == 'CMD':
-        out_c.append(f'  shim_cmd_recorded(commands, record, {res});')
+        out_c.append(f'  shim_cmd_recorded(commands, r ? &r->base : NULL, {res});')
     elif k == 'STATE':
         if n == 'vkBeginCommandBuffer':
-            out_c.append('  if (!r || r->base.dc.failed) shim_cb_reset(commandBuffer);')
+            out_c.append('  if (res == VK_SUCCESS && (!r || r->base.dc.failed)) shim_cb_reset(commandBuffer);')
         out_c.append(f'  shim_recorded(r ? &r->base : NULL, {res});')
     if n in HANDS_OUT:
         out_c[-1] = out_c[-1]  # recorded through shim_created above
