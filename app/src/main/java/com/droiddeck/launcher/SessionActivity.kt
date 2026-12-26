@@ -2258,6 +2258,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         suspendPolicy = policy
         SessionService.suspendPolicyChanged(this@SessionActivity)
     }
+    private val menuOnAdaptiveDelay: (Int) -> Unit = { seconds ->
+        SessionPrefs.setAdaptiveSuspendDelaySeconds(this, seconds)
+        adaptiveDelay = seconds
+    }
+    private val menuOnAdaptiveLowMemory: (Boolean) -> Unit = { enabled ->
+        SessionPrefs.setAdaptiveSuspendOnLowMemory(this, enabled)
+        adaptiveLowMemory = enabled
+    }
     private val menuOnSteamDownloadsInBackground: (Boolean) -> Unit = { enabled ->
         SessionPrefs.setSteamDownloadsInBackground(this@SessionActivity, enabled)
         steamDownloadsInBackground = enabled
@@ -2449,8 +2457,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             directCursor = directCursorOn,
             onDirectCursor = menuOnDirectCursor,
             onOsc = menuOnOsc,
-            onAdaptiveDelay = { SessionPrefs.setAdaptiveSuspendDelaySeconds(this, it) },
-            onAdaptiveLowMemory = { SessionPrefs.setAdaptiveSuspendOnLowMemory(this, it) },
+            onAdaptiveDelay = menuOnAdaptiveDelay,
+            onAdaptiveLowMemory = menuOnAdaptiveLowMemory,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
             onDiskSpill = menuOnDiskSpill,
@@ -7968,7 +7976,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false) && !SessionState.running &&
-            SessionState.phase == SessionPhase.IDLE) {
+            SessionState.phase in setOf(SessionPhase.IDLE, SessionPhase.FAILED)) {
             relaunch(intent)
             return
         }
@@ -9112,6 +9120,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private val frameGenGlobalLock = Any()
         private val frameGenGlobalGeneration = java.util.concurrent.atomic.AtomicLong(0L)
         private var startedScreens = 0
+        internal val hasStartedScreen get() = startedScreens > 0
         @Volatile private var activeInstallWorker: Any? = null
         private const val FEX_MISSING = "droiddeck-fex: x86 Linux programs need"
         private const val FEX_KERNEL_REJECTED = "DROIDDECK_FEX_KERNEL_REJECTED"
