@@ -228,10 +228,8 @@ static int gate_close(long timeout_ms) {
       if (gate_global_barrier() == 0) {
         shim_log("checkpoint: private membarrier failed (%s); fell back to fence path", strerror(err));
       } else {
-        shim_log("checkpoint: membarrier failed (%s); switched gate to fence path", strerror(err));
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        struct timespec settle = {0, 2000000};
-        nanosleep(&settle, NULL);
+        shim_log("checkpoint: membarrier failed (%s); disabled fast gate for retry on fence path", strerror(err));
+        return -1;
       }
     }
   }
@@ -412,6 +410,7 @@ const VkAllocationCallbacks *shim_allocator(void) { return &callbacks; }
 static pthread_mutex_t recs_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct shim_rec *recs_head, *recs_tail;
 uint64_t recs_seq;
+static uint64_t next_begin_gen;
 // A call that succeeded without a complete record (out of memory): a restore could not rebuild its object.
 static _Atomic int recs_incomplete;
 
@@ -2511,12 +2510,13 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
     case SHIM_vkBeginCommandBuffer: {
       struct obj_state *st = state_get(r->owner, 1);
       cb_clear(r->owner, st);
+      r->seq = __atomic_add_fetch(&recs_seq, 1, __ATOMIC_RELAXED);
       st->begin = r;
       r->dc.chunk_min = 8192 - 32;
       st->commands = dc_alloc(&r->dc, sizeof(*st->commands));
       if (st->commands) *st->commands = (struct shim_commands){.arena = &r->dc};
       else recs_incomplete = 1;
-      st->begin_gen++;
+      st->begin_gen = ++next_begin_gen;
       struct hent *e = hget(r->owner);
       const VkCommandBufferBeginInfo *bi = ((struct rec_vkBeginCommandBuffer *)r)->pBeginInfo;
       st->one_time = bi && (bi->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT) &&

@@ -2230,9 +2230,14 @@ static void gate_membarrier_fallback(void) {
     workers_ready = workers_stop = 0;
     for (int i = 0; i < 2; i++) assert(!pthread_create(&workers[i], NULL, gate_worker, NULL));
     while (workers_ready < 2) sched_yield();
-    assert(!gate_close(1000));
-    assert(!__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE));
-    assert(!workers_inside);
+    if (fail_mode == 1) {
+      assert(!gate_close(1000));
+      assert(!__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE));
+      assert(!workers_inside);
+    } else {
+      assert(gate_close(1000) == -1);
+      assert(!__atomic_load_n(&gate_expedited, __ATOMIC_ACQUIRE));
+    }
     gate_open();
     assert(!gate_close(1000));
     assert(!workers_inside);
@@ -2267,9 +2272,18 @@ static VkResult create_test_pool(VkDevice dev, const VkCommandPoolCreateInfo *in
 
 static void destroy_test_pool(VkDevice dev, VkCommandPool pool, const VkAllocationCallbacks *alloc) {}
 static int rebegin_in_submit;
+static int rebegin_reallocate;
 static VkCommandBuffer rebegin_target;
 static void *rebegin_on_worker(void *unused) {
-  assert(!CALL(vkResetCommandBuffer)(rebegin_target, 0));
+  if (rebegin_reallocate) {
+    CALL(vkFreeCommandBuffers)(test_device, test_pool, 1, &rebegin_target);
+    VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                      .commandPool = test_pool, .commandBufferCount = 1};
+    VkCommandBuffer fresh = VK_NULL_HANDLE;
+    assert(!CALL(vkAllocateCommandBuffers)(test_device, &ai, &fresh) && fresh == rebegin_target);
+  } else {
+    assert(!CALL(vkResetCommandBuffer)(rebegin_target, 0));
+  }
   assert(!CALL(vkBeginCommandBuffer)(rebegin_target, &once));
   CALL(vkCmdDraw)(rebegin_target, 3, 1, draws % 256, 0);
   return NULL;
@@ -2497,10 +2511,23 @@ static void submit_race_generation(void) {
   CALL(vkCmdDraw)(b, 3, 1, 2, 0);
   assert(!CALL(vkEndCommandBuffer)(b));
   rebegin_target = b;
+  rebegin_reallocate = 0;
   rebegin_in_submit = 1;
   assert(!CALL(vkQueueSubmit2)(test_queue, 1, &si2, NULL));
   assert(!rebegin_in_submit && cb_state(b)->begin && cb_state(b)->commands && cb_state(b)->commands->first);
   assert(cb_state(b)->one_time && !cb_state(b)->ended);
+
+  assert(!CALL(vkResetCommandBuffer)(a, 0));
+  assert(!CALL(vkBeginCommandBuffer)(a, &once));
+  CALL(vkCmdDraw)(a, 3, 1, draws % 256, 0);
+  assert(!CALL(vkEndCommandBuffer)(a));
+  rebegin_target = a;
+  rebegin_reallocate = 1;
+  rebegin_in_submit = 1;
+  assert(!CALL(vkQueueSubmit)(test_queue, 1, &si, NULL));
+  rebegin_reallocate = 0;
+  assert(!rebegin_in_submit && cb_state(a)->begin && cb_state(a)->commands && cb_state(a)->commands->first);
+  assert(cb_state(a)->one_time && !cb_state(a)->ended && cb_state(a)->begin->seq > 0);
 }
 
 static void one_time_lifetime(void) {
