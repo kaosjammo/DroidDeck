@@ -126,13 +126,14 @@ class SteamAppInfoTest {
         assertNull(read(ByteArray(250_000 * 6) { field[it % 6] }))
     }
 
-    @Test fun bogusStringTableCountIsRejectedBeforeReadingTheTable() {
+    @Test fun bogusStringTableCountRejectsControllerHintWithoutBreakingDirectRead() {
         val file = file()
         WinCompSourcesTest.writeAppinfo(file, 42)
         val bytes = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
         bytes.putInt(bytes.getLong(8).toInt(), Int.MAX_VALUE)
         file.writeBytes(bytes.array())
-        assertNull(SteamAppInfo.read(file, 42))
+        assertEquals(listOf("228986", "228990"), SteamAppInfo.read(file, 42)!!.sharedDepots)
+        assertNull(SteamAppInfo.controllerSupport(file, 42))
         assertNull(SteamAppInfo.controllerSupport(file, 42))
     }
 

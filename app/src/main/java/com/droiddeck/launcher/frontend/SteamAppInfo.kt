@@ -212,6 +212,7 @@ object SteamAppInfo {
         val values = HashMap<Int, ControllerSupport?>()
         var table: SoftReference<StringTable>? = null
         var indexed = false
+        var failed = false
     }
 
     private var controllerIndex: ControllerIndex? = null
@@ -221,10 +222,19 @@ object SteamAppInfo {
         if (appId <= 0) return null
         val stamp = fileStamp(file)?.takeIf { it.exists } ?: return null
         val index = controllerIndex?.takeIf { it.stamp == stamp } ?: ControllerIndex(stamp)
+        if (index.failed) return null
         if (appId in index.values) return index.values[appId]
         if (index.indexed && index.offsets[appId] == null) return null
         val scan = scanAll(file, setOf(appId), index = index)
-        if (!scan.complete || fileStamp(file) != stamp) return null
+        if (fileStamp(file) != stamp) return null
+        if (!scan.complete) {
+            index.offsets.clear()
+            index.values.clear()
+            index.table = null
+            index.failed = true
+            controllerIndex = index
+            return null
+        }
         index.indexed = true
         controllerIndex = index
         return index.values[appId]
@@ -340,7 +350,7 @@ object SteamAppInfo {
                     val id = wanted.single()
                     index.offsets[id]?.let { (offset, length) ->
                         val table = if (version < 0x29) null else index.table?.get()
-                            ?: requireNotNull(readStringTable(channel, fileLen, tableAt, MAX_CONTROLLER_TABLE_BYTES))
+                            ?: requireNotNull(readStringTable(channel, fileLen, tableAt, MAX_CONTROLLER_TABLE_BYTES, strict = true))
                                 .also { index.table = SoftReference(it) }
                         channel.position(offset)
                         index.values[id] = runCatching { readController(ChannelReader(channel), length, table, id) }.getOrNull()
@@ -539,7 +549,13 @@ object SteamAppInfo {
         return Info(name, shared)
     }
 
-    private fun readStringTable(channel: FileChannel, fileLen: Long, at: Long, maxBytes: Long = MAX_STRING_TABLE_BYTES): StringTable? {
+    private fun readStringTable(
+        channel: FileChannel,
+        fileLen: Long,
+        at: Long,
+        maxBytes: Long = MAX_STRING_TABLE_BYTES,
+        strict: Boolean = false,
+    ): StringTable? {
         channel.position(at)
         val countBuf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         while (countBuf.hasRemaining()) {
@@ -548,24 +564,29 @@ object SteamAppInfo {
         countBuf.flip()
         val count = countBuf.int
         val restLen = fileLen - at - 4L
-        if (count !in 0..1_000_000 || restLen !in count.toLong()..maxBytes) return null
+        if (strict) {
+            if (count !in 0..1_000_000 || restLen !in count.toLong()..maxBytes) return null
+        } else {
+            if (count < 0 || restLen < 0L || restLen > maxBytes || (count > 0 && restLen == 0L)) return null
+        }
         if (count == 0) return StringTable(ByteArray(0), IntArray(1), 0)
         val rest = ByteArray(restLen.toInt())
         val restBuf = ByteBuffer.wrap(rest)
         while (restBuf.hasRemaining()) {
             if (channel.read(restBuf) < 0) throw EOFException()
         }
-        val offsets = IntArray(count + 1)
+        val maxCount = if (strict) count else minOf(count, rest.size)
+        val offsets = IntArray(maxCount + 1)
         var found = 0
         offsets[0] = 0
         for (i in rest.indices) {
-            if (found == count) break
+            if (found == maxCount) break
             if (rest[i] == 0.toByte()) {
                 found++
                 offsets[found] = i + 1
             }
         }
-        return if (found == count) StringTable(rest, offsets, found) else null
+        return if (strict && found != count) null else StringTable(rest, offsets, found)
     }
 
     private fun cstring(b: ByteBuffer): String {
