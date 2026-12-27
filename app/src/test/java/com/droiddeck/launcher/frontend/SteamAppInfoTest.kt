@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,6 +14,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -198,5 +200,53 @@ class SteamAppInfoTest {
     @Test fun aCacheCutShortBeforeTheAppIsNotTakenAsMissingIt() {
         val truncated = file().apply { writeBytes(le(24).putInt(0x07564428).putInt(1).putInt(220).putInt(1000).putLong(0).array()) }
         assertNull(SteamAppInfo.cached(truncated, 17470))
+    }
+
+    @Test fun v29ControllerHintPersistsInAppInfoCacheAndInvalidatesOnChange() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val cacheFile = File(ctx.filesDir, "steam-appinfo.json")
+        cacheFile.delete()
+        val file = file()
+        fun writeV29(appId: Int, support: String, padKey: String = "unused") {
+            val strings = listOf(padKey, "appinfo", "common", "name", "Controller_Support")
+            fun key(s: String) = le(4).putInt(strings.indexOf(s)).array()
+            val kv = ByteArrayOutputStream().apply {
+                write(0x00); write(key("appinfo"))
+                write(0x00); write(key("common"))
+                write(0x01); write(key("name")); write("V29 Game".toByteArray()); write(0)
+                write(0x01); write(key("Controller_Support")); write(support.toByteArray()); write(0)
+                write(0x08); write(0x08); write(0x08)
+            }.toByteArray()
+            val body = ByteArray(60) + kv
+            val table = ByteArrayOutputStream().apply {
+                write(le(4).putInt(strings.size).array())
+                for (s in strings) { write(s.toByteArray()); write(0) }
+            }.toByteArray()
+            val tableAt = 16L + 8L + body.size + 4L
+            val out = le(tableAt.toInt() + table.size)
+                .putInt(0x07564429).putInt(1).putLong(tableAt)
+                .putInt(appId).putInt(body.size).put(body).putInt(0).put(table)
+            file.writeBytes(out.array())
+        }
+        writeV29(42, "partial")
+        assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, SteamAppInfo.controllerSupport(ctx, 42, file))
+        assertEquals("none", SteamAppInfo.state(ctx, 42))
+        val cachedJson = JSONObject(cacheFile.readText()).getJSONObject("controllers")
+        assertEquals("partial", cachedJson.getJSONObject("apps").getString("42"))
+        assertEquals("V29 Game", SteamAppInfo.info(ctx, 42, file)!!.name)
+
+        writeV29(42, "none", padKey = "longer_unused_key")
+        file.setLastModified(file.lastModified() + 5_000L)
+        assertEquals(SteamAppInfo.ControllerSupport.NONE, SteamAppInfo.controllerSupport(ctx, 42, file))
+
+        val corrupt = file.readBytes()
+        file.writeBytes(corrupt.copyOf(corrupt.size - 3))
+        file.setLastModified(file.lastModified() + 5_000L)
+        assertNull(SteamAppInfo.controllerSupport(ctx, 42, file))
+        assertTrue(JSONObject(cacheFile.readText()).getJSONObject("controllers").optBoolean("failed"))
+
+        writeV29(42, "full", padKey = "recovered_unused_key")
+        file.setLastModified(file.lastModified() + 5_000L)
+        assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(ctx, 42, file))
     }
 }

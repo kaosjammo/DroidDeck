@@ -416,7 +416,7 @@ internal fun GameStatusLine(
 
 internal fun gameControllerHint(
     ctx: Context, game: Library.SteamGame,
-    lookup: () -> ControllerSupport? = { SteamAppInfo.controllerSupport(SteamAppInfo.appinfoFile(ctx), game.appId) },
+    lookup: () -> ControllerSupport? = { SteamAppInfo.controllerSupport(ctx, game.appId) },
 ): ControllerSupport? {
     if (!Library.fromSteamClient(game)) return null
     val inputs = InputLibraries.read(ctx).games
