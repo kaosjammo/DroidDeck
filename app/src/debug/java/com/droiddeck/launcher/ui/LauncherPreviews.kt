@@ -316,6 +316,33 @@ private fun SessionMenuWowChat() = PreviewHost {
 @Composable private fun FrozenTab() = PreviewHost { FrontEndScreen(sampleState(navigate = "frozen", frozen = samplePicture()), sampleActions) }
 @Composable private fun FrostMoment(lift: Float, frost: Float, shatter: Float = 0f) = PreviewHost { FrostStill(samplePicture(), lift = lift, frost = frost, shatter = shatter) }
 
+@Composable
+private fun PausedOverlayMoment(ring: Float = 0f, holding: Boolean = ring > 0f) = PreviewHost {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val w = with(density) { maxWidth.roundToPx() }
+        val h = with(density) { maxHeight.roundToPx() }
+        val cardW: Int
+        val cardH: Int
+        if (w * 9 <= h * 16) {
+            cardW = w
+            cardH = (w * 9) / 16
+        } else {
+            cardH = h
+            cardW = (h * 16) / 9
+        }
+        val left = (w - cardW) / 2
+        val top = (h - cardH) / 2
+        val frame = remember(w, h) {
+            PausedFrame(samplePicture(), android.graphics.Rect(left, top, left + cardW, top + cardH))
+        }
+        SessionPausedStill(frame, ring = ring, holding = holding)
+    }
+}
+
+@DroidDeckPreviews @Composable private fun SessionPausedIdlePreview() = PausedOverlayMoment()
+@DroidDeckPreviews @Composable private fun SessionPausedHoldingPreview() = PausedOverlayMoment(ring = 0.65f, holding = true)
+
 @DroidDeckPreviews @Composable private fun FrozenTabPreview() = FrozenTab()
 @DroidDeckPreviews @Composable private fun FrostGrowingPreview() = FrostMoment(1f, 0.5f)
 @DroidDeckPreviews @Composable private fun FrostFrozenPreview() = FrostMoment(1f, 1f)
@@ -419,6 +446,8 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("frost-growing") { FrostMoment(1f, 0.5f) },
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },
     PreviewCase("frost-breaking") { FrostMoment(0.5f, 0.62f, 0.45f) },
+    PreviewCase("session-paused-idle") { PausedOverlayMoment() },
+    PreviewCase("session-paused-holding") { PausedOverlayMoment(ring = 0.65f, holding = true) },
     PreviewCase("performance") { Performance() },
     PreviewCase("memory-paired") { MemoryPaired() },
     PreviewCase("session-ended-inet-blocked") { SessionEndedInetBlocked() },
