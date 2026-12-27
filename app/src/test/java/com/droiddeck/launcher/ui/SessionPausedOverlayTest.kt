@@ -705,4 +705,54 @@ class SessionPausedOverlayTest {
         assertEquals(2, resumes)
         assertEquals(1f, progress(), 0.001f)
     }
+
+    @Test fun directResumeDuringActiveTouchHoldCancelsHoldAndResumesOnce() {
+        compose.mainClock.autoAdvance = false
+        var resumes = 0
+        compose.setContent {
+            DroidDeckTheme {
+                SessionPausedOverlay(
+                    suspended = true,
+                    engaged = false,
+                    failures = 0,
+                    frame = null,
+                    animateIn = false,
+                    title = "Steam is paused",
+                    onResume = { resumes++ },
+                    onFrameNeeded = {},
+                    onHidden = {},
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+
+        val orb = compose.onNodeWithTag(RESUME_ORB_TAG)
+        orb.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS - 48L)
+        assertEquals(0, resumes)
+
+        orb.performKeyPress(keyDown(AndroidKeyEvent.KEYCODE_ENTER))
+        orb.performKeyPress(keyUp(AndroidKeyEvent.KEYCODE_ENTER))
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS)
+        orb.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(1, resumes)
+
+        orb.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS - 48L)
+        orb.performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS)
+        orb.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(2, resumes)
+
+        orb.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS - 48L)
+        orb.performKeyPress(keyDown(AndroidKeyEvent.KEYCODE_BUTTON_A))
+        orb.performKeyPress(keyUp(AndroidKeyEvent.KEYCODE_BUTTON_A))
+        compose.mainClock.advanceTimeBy(HOLD_TO_RESUME_MS)
+        orb.performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(3, resumes)
+    }
 }

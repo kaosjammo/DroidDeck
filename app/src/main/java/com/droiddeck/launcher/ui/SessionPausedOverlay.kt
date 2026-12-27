@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -288,7 +289,14 @@ fun SessionPausedOverlay(
     val resumeLabel = stringResource(R.string.resume_session)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val displayRing = maxOf(ring.value, holdProgress.value)
+    val ringProgress = remember(ring, holdProgress) { { maxOf(ring.value, holdProgress.value) } }
+    val orbPresence = remember(orb) { { orb.value } }
+    val orbPress = remember(press) { { press.value } }
+    val orbShake = remember(shake) { { shake.value } }
+    fun directResume() {
+        cancelActiveHold(resetVisuals = false)
+        currentOnResume()
+    }
     val holdModifier = Modifier
         .testTag(RESUME_ORB_TAG)
         .pointerInput(Unit) {
@@ -370,14 +378,14 @@ fun SessionPausedOverlay(
         }
     val interactiveModifier = Modifier
         .focusRequester(focus)
-        .controllerConfirm(enabled = idle, onClick = currentOnResume)
+        .controllerConfirm(enabled = idle, onClick = { directResume() })
         .onPreviewKeyEvent { event ->
             val native = event.nativeKeyEvent
             if (native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                 native.keyCode == KeyEvent.KEYCODE_ENTER ||
                 native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
             ) {
-                if (idle && native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) currentOnResume()
+                if (idle && native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) directResume()
                 true
             } else {
                 false
@@ -387,9 +395,9 @@ fun SessionPausedOverlay(
         .semantics {
             role = Role.Button
             contentDescription = resumeLabel
-            this[ResumeHoldProgressKey] = displayRing
+            this[ResumeHoldProgressKey] = ringProgress()
             onClick(label = resumeLabel) {
-                if (idle) currentOnResume()
+                if (idle) directResume()
                 true
             }
         }
@@ -417,17 +425,17 @@ fun SessionPausedOverlay(
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = presence }.background(Color.Black.copy(alpha = 0.55f)))
         }
         ResumeOrb(
-            presence = orb.value,
-            press = press.value,
-            ring = displayRing,
-            shake = shake.value,
+            presence = orbPresence,
+            press = orbPress,
+            ring = ringProgress,
+            shake = orbShake,
             idle = idle,
             holding = holding,
             focused = focused,
             touchModifier = holdModifier,
             interactiveModifier = interactiveModifier,
         )
-        HoldResumeHint(presence = orb.value, idle = idle, holding = holding)
+        HoldResumeHint(presence = orbPresence, idle = idle, holding = holding)
     }
 }
 
@@ -462,17 +470,18 @@ private fun BoxScope.PausedCard(frame: PausedFrame, lift: Float, presence: Float
 
 @Composable
 private fun ResumeOrb(
-    presence: Float,
-    press: Float,
-    ring: Float,
-    shake: Float,
+    presence: () -> Float,
+    press: () -> Float,
+    ring: () -> Float,
+    shake: () -> Float,
     idle: Boolean,
     holding: Boolean,
     focused: Boolean,
     touchModifier: Modifier = Modifier,
     interactiveModifier: Modifier = Modifier,
 ) {
-    val glintAlpha by animateFloatAsState(if (idle && !holding && ring <= 0f) 1f else 0f, Motion.tw(160), label = "glintAlpha")
+    val ringActive by remember(ring) { derivedStateOf { ring() > 0f } }
+    val glintAlpha = animateFloatAsState(if (idle && !holding && !ringActive) 1f else 0f, Motion.tw(160), label = "glintAlpha")
     val glint: State<Float>? = if (Motion.scale > 0f) {
         rememberInfiniteTransition(label = "glint").animateFloat(
             0f, 360f, infiniteRepeatable(tween(Motion.ms(3600), easing = LinearEasing)), label = "glintAngle",
@@ -484,11 +493,12 @@ private fun ResumeOrb(
             .size(96.dp)
             .then(touchModifier)
             .graphicsLayer {
-                val scale = press * (0.4f + 0.6f * presence)
+                val p = presence()
+                val scale = press() * (0.4f + 0.6f * p)
                 scaleX = scale
                 scaleY = scale
-                alpha = presence.coerceIn(0f, 1f)
-                translationX = shake.dp.toPx()
+                alpha = p.coerceIn(0f, 1f)
+                translationX = shake().dp.toPx()
             }
             .drawBehind {
                 val halo = size.minDimension * 0.8f
@@ -496,18 +506,19 @@ private fun ResumeOrb(
             }
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.08f))
-            .glideBorder(focused && !holding && ring <= 0f, CircleShape, Color.White, hotFillAlpha = 0f)
+            .glideBorder(focused && !holding && !ringActive, CircleShape, Color.White, hotFillAlpha = 0f)
             .then(interactiveModifier)
             .drawWithContent {
                 drawContent()
                 val stroke = 2.5.dp.toPx()
                 val radius = size.minDimension / 2f * 0.92f
-                if (glint != null && glintAlpha > 0f) {
+                val ga = glintAlpha.value
+                if (glint != null && ga > 0f) {
                     rotate(glint.value) {
                         drawCircle(
                             Brush.sweepGradient(
                                 0f to Color.Transparent,
-                                0.083f to Color.White.copy(alpha = 0.4f * glintAlpha),
+                                0.083f to Color.White.copy(alpha = 0.4f * ga),
                                 0.166f to Color.Transparent,
                                 1f to Color.Transparent,
                             ),
@@ -515,10 +526,11 @@ private fun ResumeOrb(
                         )
                     }
                 }
-                if (ring > 0f) {
+                val r = ring()
+                if (r > 0f) {
                     drawCircle(Color.White.copy(alpha = 0.18f), radius = radius, style = Stroke(stroke))
                     drawArc(
-                        Color.White, startAngle = -90f, sweepAngle = 360f * ring.coerceAtMost(1f), useCenter = false,
+                        Color.White, startAngle = -90f, sweepAngle = 360f * r.coerceAtMost(1f), useCenter = false,
                         topLeft = Offset(center.x - radius, center.y - radius), size = Size(radius * 2f, radius * 2f),
                         style = Stroke(stroke, cap = StrokeCap.Round),
                     )
@@ -530,26 +542,27 @@ private fun ResumeOrb(
 }
 
 @Composable
-private fun BoxScope.HoldResumeHint(presence: Float, idle: Boolean, holding: Boolean) {
+private fun BoxScope.HoldResumeHint(presence: () -> Float, idle: Boolean, holding: Boolean) {
     val targetAlpha = when {
         !idle -> 0f
         holding -> 0.95f
         else -> 0.72f
     }
-    val alpha by animateFloatAsState(targetAlpha, Motion.tw(160), label = "holdHintAlpha")
-    val combined = (alpha * presence).coerceIn(0f, 1f)
-    if (combined <= 0f) return
+    val hintAlpha = animateFloatAsState(targetAlpha, Motion.tw(160), label = "holdHintAlpha")
+    val visible by remember(presence) { derivedStateOf { (hintAlpha.value * presence()) > 0f } }
+    if (!visible) return
     Text(
         text = stringResource(R.string.resume_hold_hint),
-        color = Color.White.copy(alpha = combined),
+        color = Color.White,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,
-        style = TextStyle(shadow = Shadow(color = Color.Black.copy(alpha = 0.65f * combined), offset = Offset(0f, 1f), blurRadius = 8f)),
+        style = TextStyle(shadow = Shadow(color = Color.Black.copy(alpha = 0.65f), offset = Offset(0f, 1f), blurRadius = 8f)),
         modifier = Modifier
             .align(Alignment.Center)
             .offset(y = 72.dp)
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 24.dp)
+            .graphicsLayer { alpha = (hintAlpha.value * presence()).coerceIn(0f, 1f) },
     )
 }
 
@@ -563,14 +576,14 @@ internal fun SessionPausedStill(frame: PausedFrame?, ring: Float = 0f, holding: 
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
         }
         ResumeOrb(
-            presence = 1f,
-            press = press,
-            ring = ring,
-            shake = 0f,
+            presence = { 1f },
+            press = { press },
+            ring = { ring },
+            shake = { 0f },
             idle = true,
             holding = holding,
             focused = false,
         )
-        HoldResumeHint(presence = 1f, idle = true, holding = holding)
+        HoldResumeHint(presence = { 1f }, idle = true, holding = holding)
     }
 }
