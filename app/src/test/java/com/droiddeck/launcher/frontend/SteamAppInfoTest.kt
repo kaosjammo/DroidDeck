@@ -248,5 +248,28 @@ class SteamAppInfoTest {
         writeV29(42, "full", padKey = "recovered_unused_key")
         file.setLastModified(file.lastModified() + 5_000L)
         assertEquals(SteamAppInfo.ControllerSupport.FULL, SteamAppInfo.controllerSupport(ctx, 42, file))
+
+        val savedMtime = file.lastModified()
+        val replacement = File(file.parentFile, "appinfo.new")
+        val prev = file
+        writeV29(42, "none", padKey = "recovered_unused_key")
+        val newBytes = prev.readBytes()
+        replacement.writeBytes(newBytes)
+        replacement.setLastModified(savedMtime)
+        assertTrue(replacement.renameTo(prev))
+        assertEquals(SteamAppInfo.ControllerSupport.NONE, SteamAppInfo.controllerSupport(ctx, 42, prev))
+
+        val unreadable = file()
+        writeV28(unreadable, 42, "Locked", "partial")
+        assertTrue(unreadable.setReadable(false))
+        try {
+            if (!unreadable.canRead()) {
+                assertNull(SteamAppInfo.controllerSupport(ctx, 42, unreadable))
+                assertTrue(unreadable.setReadable(true))
+                assertEquals(SteamAppInfo.ControllerSupport.PARTIAL, SteamAppInfo.controllerSupport(ctx, 42, unreadable))
+            }
+        } finally {
+            unreadable.setReadable(true)
+        }
     }
 }

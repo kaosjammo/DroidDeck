@@ -8,9 +8,11 @@ import org.json.JSONObject
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -207,7 +209,7 @@ object SteamAppInfo {
 
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
 
-    private class ControllerScan(val value: ControllerSupport?, val complete: Boolean)
+    private class ControllerScan(val value: ControllerSupport?, val complete: Boolean, val ioError: Boolean = false)
 
     private class ControllerKeys(val count: Int, val keys: Map<Int, String>) {
         operator fun get(index: Int): String? {
@@ -225,12 +227,14 @@ object SteamAppInfo {
         val mtime = stamp.mtime?.toMillis() ?: stamp.fallbackMtime
         val path = stamp.path
         val length = stamp.length
+        val fileKey = stamp.fileKey?.toString() ?: ""
         synchronized(cacheLock) {
             val group = loadCache(context).json.optJSONObject(CONTROLLERS_KEY)
             if (group != null &&
                 group.optString("path") == path &&
                 group.optLong("mtime") == mtime &&
-                group.optLong("length") == length
+                group.optLong("length") == length &&
+                group.optString("fileKey") == fileKey
             ) {
                 if (group.optBoolean("failed")) return null
                 val apps = group.optJSONObject("apps")
@@ -240,7 +244,7 @@ object SteamAppInfo {
             }
         }
         val scan = scanController(file, appId)
-        if (fileStamp(file) != stamp) return null
+        if (scan.ioError || fileStamp(file) != stamp) return null
         synchronized(cacheLock) {
             val loaded = loadCache(context)
             if (!loaded.writable) return if (scan.complete) scan.value else null
@@ -249,8 +253,11 @@ object SteamAppInfo {
             val group = if (existing != null &&
                 existing.optString("path") == path &&
                 existing.optLong("mtime") == mtime &&
-                existing.optLong("length") == length
-            ) existing else JSONObject().put("path", path).put("mtime", mtime).put("length", length).put("apps", JSONObject())
+                existing.optLong("length") == length &&
+                existing.optString("fileKey") == fileKey
+            ) existing else JSONObject()
+                .put("path", path).put("mtime", mtime).put("length", length).put("fileKey", fileKey)
+                .put("apps", JSONObject())
             if (!scan.complete) {
                 group.put("failed", true).put("apps", JSONObject())
             } else {
@@ -356,6 +363,15 @@ object SteamAppInfo {
                 val support = runCatching { readController(ChannelReader(channel), targetLength, keys, appId) }.getOrNull()
                 ControllerScan(support, complete = true)
             }
+        } catch (e: EOFException) {
+            Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
+            ControllerScan(null, complete = false)
+        } catch (e: CharacterCodingException) {
+            Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
+            ControllerScan(null, complete = false)
+        } catch (e: IOException) {
+            Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
+            ControllerScan(null, complete = false, ioError = true)
         } catch (e: Exception) {
             Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
             ControllerScan(null, complete = false)
