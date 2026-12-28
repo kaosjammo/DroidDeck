@@ -76,8 +76,11 @@ object HumbleBackend : StoreBackend {
         val owned = StoresState.library[store].orEmpty()
         val mine = owned.filter { StoreFront.titleKey(it.title).contains(StoreFront.titleKey(query)) }
         val found = StoreFront.markOwned(HumbleStore.search(context, query), owned, ::sameGame)
-        return (mine + found).distinctBy { it.id }
+        val enriched = found.associateBy { it.id }
+        return (mine.map { enriched[it.id] ?: it } + found).distinctBy { it.id }
     }
+
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = HumbleStore.resolveStoreUrl(context, item)
 
     /** A store card and a library entry are the same game when their titles match once marks and punctuation are gone. */
     fun sameGame(card: CatalogItem, owned: CatalogItem): Boolean = StoreFront.titleKey(card.title) == StoreFront.titleKey(owned.title)

@@ -94,9 +94,17 @@ class GameResourcesTest {
         assertEquals("https://gamejolt.com/games/game/98765", storePageLink(null, Store.GAMEJOLT, "98765")?.url)
 
         val humbleStore = CatalogItem(Store.HUMBLE, "hollow-knight", "Hollow Knight", null, storeUrl = "https://www.humblebundle.com/store/hollow-knight")
+        val humbleLib = CatalogItem(Store.HUMBLE, "hk", "Hollow Knight", null, storeUrl = "${HumbleApi.LIBRARY}/content/item123")
         assertEquals("https://www.humblebundle.com/store/hollow-knight", storePageLink(null, Store.HUMBLE, "hollow-knight", item = humbleStore)?.url)
+        assertEquals("https://www.humblebundle.com/store/hollow-knight", storePageLink(null, Store.HUMBLE, "hk", item = humbleLib, listed = humbleStore)?.url)
+        assertNull(storePageLink(null, Store.HUMBLE, "hk", item = humbleLib))
+        assertEquals(
+            "https://www.humblebundle.com/store/hollow-knight",
+            storePageLink(null, Store.HUMBLE, "hk", item = humbleLib, resolvedStoreUrl = "https://www.humblebundle.com/store/hollow-knight")?.url,
+        )
+        assertNull(storePageLink(null, Store.HUMBLE, "hk", item = humbleLib, resolvedStoreUrl = "${HumbleApi.LIBRARY}/content/item123"))
         val humbleInstalled = InstalledStoreGame(StoreGameSidecar(Store.HUMBLE, "hk", "Hollow Knight", "hk.exe", extra = mapOf(HumbleLibrary.ITEM_ID to "item123")), File("/tmp/hk"))
-        assertEquals("${HumbleApi.LIBRARY}/content/item123", storePageLink(null, Store.HUMBLE, "hk", installed = humbleInstalled)?.url)
+        assertNull(storePageLink(null, Store.HUMBLE, "hk", installed = humbleInstalled))
 
         assertEquals("https://www.rockstargames.com/reddeadredemption2", storePageLink(null, Store.ROCKSTAR, "rdr2")?.url)
 
@@ -126,6 +134,15 @@ class GameResourcesTest {
 
         val humbleGeneric = CatalogItem(Store.HUMBLE, "h-1", "Some Game", null, storeUrl = HumbleApi.LIBRARY)
         assertNull(storePageLink(null, Store.HUMBLE, "h-1", item = humbleGeneric))
+        for (badHumble in listOf(
+            "${HumbleApi.LIBRARY}/content/item123",
+            HumbleApi.STORE,
+            "${HumbleApi.STORE}/",
+            "${HumbleApi.STORE}/search?search=psychonauts",
+        )) {
+            val humbleBadUrl = CatalogItem(Store.HUMBLE, "h-1", "Psychonauts", null, storeUrl = badHumble)
+            assertNull("Expected Humble rejection for: $badHumble", storePageLink(null, Store.HUMBLE, "h-1", item = humbleBadUrl))
+        }
 
         val rockstarGeneric = CatalogItem(Store.ROCKSTAR, "unknown", "Unknown", null, storeUrl = "https://store.rockstargames.com/")
         assertNull(storePageLink(null, Store.ROCKSTAR, "unknown", item = rockstarGeneric))

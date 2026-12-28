@@ -314,7 +314,7 @@ internal fun GameDetail(
                             ShaderPrepProgress(game, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
-                        GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST) }
+                        GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST, storeUrl = storeLink?.url) }
                     }
                 }
             }
@@ -565,7 +565,7 @@ internal enum class ActionPart { ALL, LEAD, REST }
 internal fun GameActions(
     store: Store?, id: String?, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?,
     s: FrontEndState, a: FrontEndActions, leadOn: Modifier, compactMenu: Boolean = false, inStore: Boolean = false,
-    part: ActionPart = ActionPart.ALL,
+    part: ActionPart = ActionPart.ALL, storeUrl: String? = null,
 ) {
     val ctx = LocalContext.current
     val lead = part != ActionPart.REST
@@ -615,7 +615,11 @@ internal fun GameActions(
                     if (inStore && store == Store.HUMBLE && installed != null) {
                         val itemId = installed.sidecar.extra[com.droiddeck.launcher.stores.humble.HumbleLibrary.ITEM_ID].orEmpty()
                         SecondaryButton(stringResource(R.string.stores_view_on, Store.HUMBLE.shortLabel)) {
-                            openUrl(ctx, item?.storeUrl.orEmpty().ifBlank { if (itemId.isBlank()) com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY else "${com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY}/content/$itemId" })
+                            val url = storeUrl ?: item?.storeUrl.orEmpty().ifBlank {
+                                if (itemId.isBlank()) com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY
+                                else "${com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY}/content/$itemId"
+                            }
+                            openUrl(ctx, url)
                         }
                     }
                     if (store == Store.EA && installed != null) EaUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)

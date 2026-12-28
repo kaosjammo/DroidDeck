@@ -46,7 +46,7 @@ import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.ea.EaLibrary
 import com.droiddeck.launcher.stores.gamejolt.GameJoltApi
 import com.droiddeck.launcher.stores.humble.HumbleApi
-import com.droiddeck.launcher.stores.humble.HumbleLibrary
+import com.droiddeck.launcher.stores.humble.HumbleStore
 import com.droiddeck.launcher.stores.rockstar.RockstarTitles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,6 +64,7 @@ private val GENERIC_STORE_URLS = setOf(
     EaLibrary.STORE_URL.trimEnd('/').lowercase(),
     "https://gaming.amazon.com/home",
     HumbleApi.LIBRARY.trimEnd('/').lowercase(),
+    HumbleApi.STORE.trimEnd('/').lowercase(),
     "https://store.rockstargames.com",
 )
 
@@ -90,6 +91,9 @@ private fun specificStoreUrl(raw: String?): String? {
             val slug = segments.getOrNull(gameIdx + 1)
             if (slug.isNullOrEmpty() || slug.all(Char::isDigit)) return null
         }
+    }
+    if (host == "www.humblebundle.com" || host == "humblebundle.com") {
+        return HumbleStore.canonicalStoreUrl(safe)
     }
     return safe
 }
@@ -167,10 +171,7 @@ internal fun storePageUrl(
         Store.ROCKSTAR -> resolvedId.takeIf { it.isNotEmpty() }
             ?.let { RockstarTitles.byId(it)?.page }
             ?.let(::specificStoreUrl)
-        Store.HUMBLE -> installed?.sidecar?.extra?.get(HumbleLibrary.ITEM_ID)
-            ?.let(::safePathSegment)
-            ?.let { "${HumbleApi.LIBRARY}/content/$it" }
-        Store.EPIC, Store.ITCH, Store.UBISOFT, Store.EA, Store.AMAZON -> null
+        Store.EPIC, Store.ITCH, Store.UBISOFT, Store.EA, Store.AMAZON, Store.HUMBLE -> null
     }?.let(::specificStoreUrl)
 }
 
@@ -239,7 +240,7 @@ internal fun rememberResolvedStoreUrl(
     val key = resolvedStore to lookupItem.id
     val resolved by produceState<Pair<Pair<Store, String>, String>?>(
         initialValue = null,
-        keys = arrayOf(key, lookupItem.storeUrl, lookupItem.extra["slug"], lookupItem.extra["baseSlug"], lookupItem.extra["productName"]),
+        keys = arrayOf(key, lookupItem.title, lookupItem.storeUrl, lookupItem.extra["slug"], lookupItem.extra["baseSlug"], lookupItem.extra["productName"]),
     ) {
         value = withContext(Dispatchers.IO) {
             runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()

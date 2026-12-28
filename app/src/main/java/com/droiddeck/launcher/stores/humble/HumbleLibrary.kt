@@ -202,7 +202,7 @@ internal object HumbleLibrary {
         val outcome = read?.first ?: Details.COMPLETE
         if (outcome == Details.EXPIRED || !current()) return
         val details = read?.second ?: cached
-        val items = items(entries, details)
+        val items = items(entries, details, HumbleStore.cachedStoreUrlLookup(app))
         if (outcome == Details.INCOMPLETE) {
             syncedAt = 0L
             StoresState.logLine("Humble: some download lists could not be read; ${items.size} games so far, keeping the last full list")
@@ -259,6 +259,7 @@ internal object HumbleLibrary {
         val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         fun usable() = !expired.get() && !stopped.get() && session == HumbleAuth.generation
         fun view(): Map<String, Cached> = cached + fetched
+        val storeUrlFor = HumbleStore.cachedStoreUrlLookup(app)
         val pool = Executors.newFixedThreadPool(WORKERS)
         try {
             for (e in stale) pool.submit {
@@ -275,7 +276,7 @@ internal object HumbleLibrary {
                 }
                 val n = done.incrementAndGet()
                 if ((n % 10 == 0 || n == stale.size) && usable()) {
-                    val partial = items(entries, view())
+                    val partial = items(entries, view(), storeUrlFor)
                     StoresState.post {
                         if (!usable()) return@post
                         StoresState.status[Store.HUMBLE] = app.getString(R.string.stores_sync_details, n, stale.size)
@@ -322,19 +323,20 @@ internal object HumbleLibrary {
         return d.variants
     }
 
-    fun items(entries: List<HumbleEntry>, details: Map<String, Cached>): List<CatalogItem> =
-        entries.mapNotNull { e -> details[e.itemId]?.let { item(e, it) } }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
+    fun items(entries: List<HumbleEntry>, details: Map<String, Cached>, storeUrlFor: (String) -> String? = { null }): List<CatalogItem> =
+        entries.mapNotNull { e -> details[e.itemId]?.let { item(e, it, storeUrlFor(e.title)) } }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
-    fun item(e: HumbleEntry, c: Cached): CatalogItem? {
+    fun item(e: HumbleEntry, c: Cached, resolvedStoreUrl: String? = null): CatalogItem? {
         if (!HumbleBuilds.hasGame(c.variants)) return null
         val preferred = HumbleBuilds.preferred(c.variants)
         val wide = c.image.ifBlank { e.image }.ifBlank { null }
         val poster = c.poster.takeIf { it.startsWith("https://") }
+        val storeUrl = HumbleStore.canonicalStoreUrl(resolvedStoreUrl) ?: "${HumbleApi.LIBRARY}/content/${e.itemId}"
         return CatalogItem(
             store = Store.HUMBLE, id = e.contentId, title = e.title,
             imageUrl = wide ?: poster, tallImageUrl = poster,
             tags = HumbleBuilds.platforms(c.variants).joinToString(","), owned = true,
-            storeUrl = "${HumbleApi.LIBRARY}/content/${e.itemId}", description = e.subTitle,
+            storeUrl = storeUrl, description = e.subTitle,
             sizeBytes = preferred?.file?.size ?: 0L,
             extra = mapOf(ITEM_ID to e.itemId, DOWNLOADS to HumbleVariant.encode(c.variants)),
         )

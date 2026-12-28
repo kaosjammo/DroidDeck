@@ -176,4 +176,42 @@ class GameResourcesRowTest {
             if (prev != null) StoresState.register(prev)
         }
     }
+
+    @Test fun humbleLibraryEntryResolvesToStorePageInsteadOfLibraryContentUrl() {
+        val prev = StoresState.backend(Store.HUMBLE)
+        val fakeBackend = object : StoreBackend {
+            override val store = Store.HUMBLE
+            override fun signIn(context: Context) {}
+            override fun signOut(context: Context) {}
+            override fun syncLibrary(context: Context, force: Boolean) {}
+            override fun loadShelves(context: Context, force: Boolean) {}
+            override fun install(context: Context, item: CatalogItem, root: File) {}
+            override fun uninstall(context: Context, game: InstalledStoreGame) {}
+            override fun resolveStoreUrl(context: Context, item: CatalogItem): String? =
+                if (item.title == "Psychonauts") "https://www.humblebundle.com/store/psychonauts" else null
+        }
+        StoresState.register(fakeBackend)
+        try {
+            val libItem = CatalogItem(
+                Store.HUMBLE, "content-1", "Psychonauts", null, owned = true,
+                storeUrl = "https://www.humblebundle.com/home/library/content/private-guid",
+            )
+            compose.setContent {
+                DroidDeckTheme {
+                    val resolved = rememberResolvedStoreUrl(null, Store.HUMBLE, libItem.id, item = libItem, listed = null, installed = null)
+                    GameResourcesRow(libItem.title, null, Store.HUMBLE, libItem.id, item = libItem, listed = null, installed = null, resolvedStoreUrl = resolved)
+                }
+            }
+            val viewOnHumble = ctx.getString(R.string.stores_view_on, Store.HUMBLE.shortLabel)
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodes(androidx.compose.ui.test.hasText(viewOnHumble)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(viewOnHumble).assertIsDisplayed().performClick()
+            val intent = shadowOf(ctx).nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals("https://www.humblebundle.com/store/psychonauts", intent.dataString)
+        } finally {
+            if (prev != null) StoresState.register(prev)
+        }
+    }
 }
