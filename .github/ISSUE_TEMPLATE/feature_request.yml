@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a new option or improvement
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Briefly describe what you would like added or changed.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Explain the problem this solves or the workflow it improves.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Proposed behaviour
+      description: Describe how the feature or setting should behave.

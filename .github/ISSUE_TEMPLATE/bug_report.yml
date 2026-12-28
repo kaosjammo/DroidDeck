@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a bug, crash, or game compatibility issue
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Please attach the zip from **Share logs** in DroidDeck whenever possible.
+        For general help or device questions, visit [Discord](https://discord.gg/JRGAvawjsm).
+  - type: dropdown
+    id: channel
+    attributes:
+      label: DroidDeck build
+      options:
+        - Stable release
+        - Preview build
+        - PR test build
+        - Self-built
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and APK variant
+      placeholder: e.g. 0.9.0 (standard) or Preview main-abc1234 (-antutu)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device, SoC / GPU, and Android version
+      placeholder: e.g. AYN Odin 2, Snapdragon 8 Gen 2 (Adreno 740), Android 13
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: Describe the issue and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Launch ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: Drag and drop the zip from **Share logs** in DroidDeck, along with any screenshots or recordings.

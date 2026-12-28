@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: DroidDeck Discord
+    url: https://discord.gg/JRGAvawjsm
+    about: Ask for help, share device reports, or chat with other users.
+  - name: DroidDeck Website
+    url: https://droid-deck.dev
+    about: Official site, downloads, and latest preview builds.
