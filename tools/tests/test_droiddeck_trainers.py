@@ -319,6 +319,53 @@ class MainTest(unittest.TestCase):
                 self.assertEqual(G["main"]([listing, "/root/Games/A/Launch.cmd"]), 0)
             self.assertEqual(started, [("/root/Games/A/Trainer.exe", "/prefix/200")])
 
+    def test_failed_first_trainer_keeps_script_startup_gap_tolerance_for_next(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = os.path.join(folder, "trainers.json")
+            entries = [
+                {"exe": "/root/Games/A/Missing.exe", "delay": 0, "app": "1", "dir": "/root/Games/A", "root": "/root/Games/A"},
+                {"exe": "/root/Games/A/RealTrainer.exe", "delay": 1, "app": "1", "dir": "/root/Games/A", "root": "/root/Games/A"},
+            ]
+            Path(listing).write_text(json.dumps(entries))
+            started = []
+            waits = iter(["100", "200"])
+            lasts_results = iter([True, False, True])
+            current_pid = iter(["100", "200", None])
+
+            class ScriptGame:
+                name = "launch.cmd"
+                script = True
+
+                def __init__(self, path, trainers, root=None):
+                    pass
+
+                def wait(self, seconds):
+                    return next(waits, None)
+
+                def pid(self):
+                    return next(current_pid, None)
+
+                def lasts(self, seconds):
+                    return next(lasts_results, False)
+
+            def fake_start(entry, prefix, settings):
+                if entry["exe"].endswith("Missing.exe"):
+                    return None
+                started.append((entry["exe"], prefix))
+                return True
+
+            with mock.patch("os.access", return_value=True), mock.patch("time.sleep"), \
+                 mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                 mock.patch.dict(G, {
+                     "Game": ScriptGame,
+                     "joined": lambda pid: ("/prefix/" + str(pid), {}),
+                     "stop": lambda: None,
+                     "running": lambda: [],
+                     "start": fake_start,
+                 }):
+                self.assertEqual(G["main"]([listing, "/root/Games/A/Launch.cmd"]), 0)
+            self.assertEqual(started, [("/root/Games/A/RealTrainer.exe", "/prefix/200")])
+
 
 if __name__ == "__main__":
     unittest.main()
