@@ -90,6 +90,35 @@ def host_path(path):
     return None
 
 
+def resolve_wine_path(path, env=None):
+    """Resolve a Windows drive-letter path through the Wine prefix's dosdevices mappings."""
+    found = re.match(r"(?i)^([a-z]):[\\/](.*)$", path.strip())
+    if not found:
+        return path
+    letter = found.group(1).lower()
+    parts = [part for part in re.split(r"[\\/]+", found.group(2)) if part]
+    if ".." in parts:
+        return None
+    if letter == "z":
+        return "/" + "/".join(parts)
+    env = env or {}
+    prefix = env.get("WINEPREFIX")
+    if not prefix:
+        compat = env.get("STEAM_COMPAT_DATA_PATH")
+        if compat:
+            prefix = os.path.join(compat, "pfx")
+    if not prefix:
+        return None
+    link = os.path.join(prefix, "dosdevices", letter + ":")
+    if os.path.islink(link):
+        target = os.path.realpath(link)
+    elif letter == "c":
+        target = os.path.join(prefix, "drive_c")
+    else:
+        return None
+    return os.path.join(target, *parts)
+
+
 def directory_key(path):
     if not path:
         return None
@@ -150,10 +179,11 @@ class Game:
         self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
         self.seen = False
 
-    def _in_folder(self, path):
-        normalized = path.replace("\\", "/").lower()
-        if len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha():
-            normalized = normalized[2:]
+    def _in_folder(self, path, env=None):
+        resolved = resolve_wine_path(path, env)
+        if not resolved:
+            return False
+        normalized = resolved.replace("\\", "/").lower()
         if not normalized.startswith("/"):
             normalized = "/" + normalized
         if any(normalized.startswith(folder) for folder in self.folders):
@@ -172,11 +202,12 @@ class Game:
             if not self.script and leaf(path) == self.name:
                 self.seen = True
                 return pid
-            if (self.seen or self.script) and self._in_folder(path) \
-                    and leaf(path) not in self.trainers and MARK not in environment(pid):
-                if self.script:
-                    self.seen = True
-                other = pid
+            if (self.seen or self.script) and leaf(path) not in self.trainers:
+                env = environment(pid)
+                if MARK not in env and self._in_folder(path, env):
+                    if self.script:
+                        self.seen = True
+                    other = pid
         return other
 
     def wait(self, seconds):
@@ -303,19 +334,24 @@ def main(argv):
     entries = [entry for entry in entries if isinstance(entry, dict)]
     root = next((str(entry.get("root", "")) for entry in entries if isinstance(entry.get("root"), str) and entry.get("root")), None)
     game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries], root=root)
+    deadline = time.monotonic() + WAIT_SECONDS
     if not game.name or not game.wait(WAIT_SECONDS):
         say("the game did not start; trainers not started")
         return 0
     try:
+        started_any = False
         for entry in entries:
             try:
                 delay = min(600, max(0, int(entry.get("delay", 10))))
             except (TypeError, ValueError):
                 delay = 10
-            if not game.lasts(delay):
-                say("the game stopped; trainers not started")
-                return 0
+            while not game.lasts(delay):
+                remaining = deadline - time.monotonic()
+                if not (getattr(game, "script", False) and not started_any and remaining > 0 and game.wait(remaining)):
+                    say("the game stopped; trainers not started")
+                    return 0
             start(entry, *joined(game.pid() or 0))
+            started_any = True
         while running() and (game.pid() or game.wait(GONE)):
             time.sleep(2)
     finally:

@@ -121,6 +121,24 @@ class GameTest(unittest.TestCase):
             self.assertEqual(self.pid(launcher_game, ["Z:\\storage\\emulated\\0\\Games\\Game\\Launcher.exe"]), "100")
             self.assertEqual(self.pid(launcher_game, ["Z:\\storage\\emulated\\0\\Games\\Game\\bin\\Real.exe"]), "100")
 
+    def test_mapped_wine_drives_resolve_through_prefix_dosdevices(self):
+        with tempfile.TemporaryDirectory() as compat:
+            dos = os.path.join(compat, "pfx", "dosdevices")
+            os.makedirs(dos)
+            os.symlink("/root/.local/share/Steam", os.path.join(dos, "s:"))
+            os.symlink("/root/OtherSteam", os.path.join(dos, "t:"))
+
+            game = T["Game"]("/root/.local/share/Steam/steamapps/common/Game/Launcher.exe")
+            self.assertEqual(self.pid(game, ["Z:\\root\\.local\\share\\Steam\\steamapps\\common\\Game\\Launcher.exe"]), "100")
+
+            listing, table = processes(["S:\\steamapps\\common\\Game\\bin\\Real.exe"])
+            with listing, table, mock.patch.dict(G, {"environment": lambda pid: {"STEAM_COMPAT_DATA_PATH": compat}}):
+                self.assertEqual(game.pid(), "100")
+
+            listing, table = processes(["T:\\steamapps\\common\\Game\\bin\\Real.exe"])
+            with listing, table, mock.patch.dict(G, {"environment": lambda pid: {"STEAM_COMPAT_DATA_PATH": compat}}):
+                self.assertIsNone(game.pid())
+
 
 class MarkTest(unittest.TestCase):
     def test_droiddeck_bionic_keeps_the_mark(self):
@@ -262,6 +280,44 @@ class MainTest(unittest.TestCase):
                  }):
                 self.assertEqual(G["main"]([listing, "/root/Games/A/scripts/Launch.cmd"]), 0)
             self.assertEqual(started, [("/root/Games/A/Trainer.exe", "/root/Games/A/scripts", "/prefix/A")])
+
+    def test_script_setup_helper_gap_does_not_abort_before_real_game_appears(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = os.path.join(folder, "trainers.json")
+            entries = [{"exe": "/root/Games/A/Trainer.exe", "delay": 1, "app": "1", "dir": "/root/Games/A", "root": "/root/Games/A"}]
+            Path(listing).write_text(json.dumps(entries))
+            started = []
+            waits = iter(["100", "200"])
+            lasts_results = iter([False, True])
+            current_pid = iter(["200", None])
+
+            class ScriptGame:
+                name = "launch.cmd"
+                script = True
+
+                def __init__(self, path, trainers, root=None):
+                    pass
+
+                def wait(self, seconds):
+                    return next(waits, None)
+
+                def pid(self):
+                    return next(current_pid, None)
+
+                def lasts(self, seconds):
+                    return next(lasts_results, False)
+
+            with mock.patch("os.access", return_value=True), mock.patch("time.sleep"), \
+                 mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                 mock.patch.dict(G, {
+                     "Game": ScriptGame,
+                     "joined": lambda pid: ("/prefix/" + str(pid), {}),
+                     "stop": lambda: None,
+                     "running": lambda: [],
+                     "start": lambda entry, prefix, settings: started.append((entry["exe"], prefix)),
+                 }):
+                self.assertEqual(G["main"]([listing, "/root/Games/A/Launch.cmd"]), 0)
+            self.assertEqual(started, [("/root/Games/A/Trainer.exe", "/prefix/200")])
 
 
 if __name__ == "__main__":
