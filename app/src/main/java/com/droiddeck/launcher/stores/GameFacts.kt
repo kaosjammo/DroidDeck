@@ -192,7 +192,6 @@ object GameFacts {
     private val hltbHeaders = mapOf("Referer" to "$HLTB/", "Origin" to HLTB)
     private val hltbLock = Any()
     private var hltbNext = 0L
-    private var hltbBackoff = 0L
     @Volatile private var hltbToken: Pair<String, Long>? = null
 
     private fun hltbToken(renew: Boolean): String? {
@@ -213,8 +212,7 @@ object GameFacts {
             body = StoreNet.postJson("$HLTB/api/search/site", request, timeoutMs = TIMEOUT_MS, headers = hltbHeaders + ("x-auth-token" to token))
             if (body != null) break
         }
-        hltbBackoff = if (body == null) (hltbBackoff * 2).coerceIn(5_000L, 60_000L) else 0L
-        hltbNext = System.currentTimeMillis() + HLTB_SPACING_MS + hltbBackoff
+        hltbNext = System.currentTimeMillis() + HLTB_SPACING_MS
         body
     }
 

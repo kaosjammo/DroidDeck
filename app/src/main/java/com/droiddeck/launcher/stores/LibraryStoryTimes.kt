@@ -13,6 +13,8 @@ object LibraryStoryTimes {
     private const val TAG = "LibraryStoryTimes"
     private const val PUBLISH_EVERY = 12
     private const val MAX_CONSECUTIVE_FAILURES = 3
+    private const val OUTAGE_BACKOFF_INITIAL_MS = 5_000L
+    private const val OUTAGE_BACKOFF_MAX_MS = 60_000L
 
     data class Want(val key: String, val title: String)
     private data class Published(val title: String, val main: Int)
@@ -24,6 +26,7 @@ object LibraryStoryTimes {
     internal var peekLookup: (String) -> Lookup<GameFacts.Hltb>? = GameFacts::peekHltb
     internal var cachedLookup: (Context, String) -> Lookup<GameFacts.Hltb>? = GameFacts::cachedHltb
     internal var fetchLookup: (Context, String) -> GameFacts.Hltb? = GameFacts::hltb
+    internal var backoffWait: (Long) -> Unit = ::waitOutageBackoff
 
     private val worker = Executors.newSingleThreadExecutor(DownloadQueue.workerFactory("hltb"))
     private val lock = Any()
@@ -84,6 +87,7 @@ object LibraryStoryTimes {
             } else if (!needsWork && !workerScheduled) {
                 settleNow = true
             }
+            (lock as Object).notifyAll()
             t
         }
         if (removals.isNotEmpty() || updates.isNotEmpty()) {
@@ -116,7 +120,23 @@ object LibraryStoryTimes {
 
     fun release(token: Int) {
         synchronized(lock) {
-            if (token == generation) demanded.clear()
+            if (token == generation) {
+                demanded.clear()
+                (lock as Object).notifyAll()
+            }
+        }
+    }
+
+    private fun waitOutageBackoff(delayMs: Long) {
+        if (delayMs <= 0L) return
+        val deadline = System.currentTimeMillis() + delayMs
+        synchronized(lock) {
+            val round = generation
+            while (demanded.isNotEmpty() && generation == round) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                runCatching { (lock as Object).wait(remaining) }
+            }
         }
     }
 
@@ -201,6 +221,7 @@ object LibraryStoryTimes {
                     later.filter { it.key !in failed } + later.filter { it.key in failed }
                 }
                 var consecutiveFailures = 0
+                var outageBackoffMs = 0L
                 var aborted = false
                 for (w in ordered) {
                     val active = synchronized(lock) { demanded[w.key]?.title == w.title }
@@ -213,10 +234,12 @@ object LibraryStoryTimes {
                         cachedLookup(context, w.title) == Lookup.None -> 0
                         else -> null
                     }
+                    var waitMs = 0L
                     synchronized(lock) {
                         checkedInRound.add(w.key)
                         if (resolved != null) {
                             consecutiveFailures = 0
+                            outageBackoffMs = 0L
                             failed.remove(w.key)
                             if (demanded[w.key]?.title == w.title) {
                                 val entry = Published(w.title, resolved)
@@ -228,6 +251,10 @@ object LibraryStoryTimes {
                         } else {
                             failed.add(w.key)
                             consecutiveFailures++
+                            if (consecutiveFailures < MAX_CONSECUTIVE_FAILURES) {
+                                outageBackoffMs = (outageBackoffMs * 2).coerceIn(OUTAGE_BACKOFF_INITIAL_MS, OUTAGE_BACKOFF_MAX_MS)
+                                waitMs = outageBackoffMs
+                            }
                         }
                     }
                     if (found.size >= PUBLISH_EVERY) {
@@ -238,6 +265,7 @@ object LibraryStoryTimes {
                         aborted = true
                         break
                     }
+                    if (waitMs > 0L) backoffWait(waitMs)
                 }
                 publish(found)
                 synchronized(lock) {
@@ -291,5 +319,6 @@ object LibraryStoryTimes {
         peekLookup = GameFacts::peekHltb
         cachedLookup = GameFacts::cachedHltb
         fetchLookup = GameFacts::hltb
+        backoffWait = ::waitOutageBackoff
     }
 }

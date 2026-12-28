@@ -29,6 +29,7 @@ class LibraryStoryTimesTest {
 
     @Before fun reset() {
         LibraryStoryTimes.resetForTest()
+        LibraryStoryTimes.backoffWait = {}
         File(context.filesDir, "game-facts/hltb").deleteRecursively()
     }
 
@@ -301,5 +302,66 @@ class LibraryStoryTimesTest {
         awaitSettled(maxOf(firstToken, retryToken))
         if (retryToken > firstToken) awaitSettled(retryToken)
         assertEquals(listOf("Outage 1", "Outage 2", "Outage 3"), attempted)
+    }
+
+    @Test
+    fun outageBackoffEscalatesOnConsecutiveFailuresAndResetsOnSuccess() {
+        val waits = CopyOnWriteArrayList<Long>()
+        val memory = ConcurrentHashMap<String, Lookup<GameFacts.Hltb>>()
+        LibraryStoryTimes.peekLookup = { title -> memory[title] }
+        LibraryStoryTimes.cachedLookup = { _, title -> memory[title] }
+        LibraryStoryTimes.backoffWait = { ms -> waits += ms }
+        LibraryStoryTimes.fetchLookup = { _, title ->
+            if (title == "Recover") {
+                GameFacts.Hltb(7_200, 0, 0, "https://howlongtobeat.com/game/90").also { memory[title] = Lookup.Found(it) }
+            } else {
+                null
+            }
+        }
+
+        val wants = listOf(
+            LibraryStoryTimes.Want("app:80", "Fail 1"),
+            LibraryStoryTimes.Want("app:81", "Fail 2"),
+            LibraryStoryTimes.Want("app:82", "Recover"),
+            LibraryStoryTimes.Want("app:83", "Fail 3"),
+            LibraryStoryTimes.Want("app:84", "Fail 4"),
+            LibraryStoryTimes.Want("app:85", "Fail 5"),
+        )
+        awaitSettled(LibraryStoryTimes.request(context, wants))
+        assertEquals(listOf(5_000L, 10_000L, 5_000L, 10_000L), waits)
+        assertEquals(7_200, LibraryStoryTimes.mainStory["app:82"])
+    }
+
+    @Test
+    fun releaseInterruptsOutageBackoffPromptly() {
+        LibraryStoryTimes.resetForTest()
+        val realWait = LibraryStoryTimes.backoffWait
+        val enteredBackoff = CountDownLatch(1)
+        val attempted = CopyOnWriteArrayList<String>()
+        LibraryStoryTimes.peekLookup = { null }
+        LibraryStoryTimes.cachedLookup = { _, _ -> null }
+        LibraryStoryTimes.fetchLookup = { _, title ->
+            attempted += title
+            null
+        }
+        LibraryStoryTimes.backoffWait = { ms ->
+            enteredBackoff.countDown()
+            realWait(ms)
+        }
+
+        val token = LibraryStoryTimes.request(
+            context,
+            listOf(
+                LibraryStoryTimes.Want("app:90", "Outage A"),
+                LibraryStoryTimes.Want("app:91", "Outage B"),
+            ),
+        )
+        assertTrue(enteredBackoff.await(5, TimeUnit.SECONDS))
+        val releasedAt = System.nanoTime()
+        LibraryStoryTimes.release(token)
+        awaitSettled(token)
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - releasedAt)
+        assertTrue("Expected backoff wait to wake promptly, took ${elapsedMs}ms", elapsedMs < 2_000L)
+        assertEquals(listOf("Outage A"), attempted)
     }
 }
