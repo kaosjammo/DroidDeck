@@ -11,6 +11,25 @@ object GameExePicker {
 
     const val AMBIGUOUS_MARGIN = 15
 
+    val EXTENSIONS = setOf("exe", "bat", "cmd")
+
+    private val BATCH_EXTENSIONS = setOf("bat", "cmd")
+
+    private fun extension(name: String): String {
+        val dot = name.lastIndexOf('.')
+        return if (dot <= 0 || dot == name.lastIndex) "" else name.substring(dot + 1).lowercase()
+    }
+
+    fun isLaunchable(name: String): Boolean = extension(name) in EXTENSIONS
+
+    fun isBatchScript(name: String): Boolean = extension(name) in BATCH_EXTENSIONS
+
+    fun isCandidateFile(file: File): Boolean {
+        val attrs = attributes(file) ?: return false
+        return !attrs.isSymbolicLink && attrs.isRegularFile && !file.name.startsWith(".") &&
+            isLaunchable(file.name) && !JUNK_EXE_RE.matches(file.nameWithoutExtension)
+    }
+
     private val SKIP_DIRS = setOf(
         "_commonredist", "commonredist", "redist", "redistributable", "redistributables",
         "directx", "dotnet", "dotnetfx", "vcredist", "vc_redist", "prerequisites", "prereq",
@@ -33,9 +52,17 @@ object GameExePicker {
 
     fun rank(folder: File, keep: (File) -> Boolean = { true }): Ranking {
         val scored = collect(folder).filter { keep(it.first) }.map { (exe, depth) -> exe to score(exe, folder, depth) }
-            .sortedWith(compareByDescending<Pair<File, Int>> { it.second }.thenBy { it.first.path.lowercase() })
-        val best = scored.firstOrNull()?.second
-        val runnerUp = scored.getOrNull(1)?.second
+            .sortedWith(
+                compareBy<Pair<File, Int>> { isBatchScript(it.first.name) }
+                    .thenByDescending { it.second }
+                    .thenBy { it.first.path.lowercase() },
+            )
+        val primary = scored.firstOrNull()?.let { first ->
+            val scripts = isBatchScript(first.first.name)
+            scored.filter { isBatchScript(it.first.name) == scripts }
+        }.orEmpty()
+        val best = primary.firstOrNull()?.second
+        val runnerUp = primary.getOrNull(1)?.second
         val uncertain = best != null && (best < CONFIDENT_SCORE || (runnerUp != null && best - runnerUp < AMBIGUOUS_MARGIN))
         return Ranking(scored.map { it.first }, scored.map { it.second }, uncertain)
     }
@@ -56,7 +83,7 @@ object GameExePicker {
                     if (attrs.isDirectory) {
                         visited++
                         if (depth < MAX_DEPTH && !skipDir(f, f.relativeTo(folder).invariantSeparatorsPath)) next.add(f)
-                    } else if (attrs.isRegularFile && f.name.endsWith(".exe", ignoreCase = true)) {
+                    } else if (attrs.isRegularFile && !f.name.startsWith(".") && isLaunchable(f.name)) {
                         visited++
                         if (!JUNK_EXE_RE.matches(f.nameWithoutExtension)) found.add(f to depth)
                     }

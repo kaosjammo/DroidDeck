@@ -59,6 +59,7 @@ class Detection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             folder = game(root)
             self.assertEqual(folder, store.find_store_game([str(folder / 'Metalstorm.exe')])[0])
+            self.assertEqual(folder, store.find_store_game([str(folder / 'Launch.cmd')])[0])
             self.assertIsNone(store.find_store_game([str(Path(root) / 'elsewhere/readme.txt')]))
             (folder / '.droiddeck-store.json').unlink()
             self.assertIsNone(store.find_store_game([str(folder / '.droiddeck-launch.bat')]))

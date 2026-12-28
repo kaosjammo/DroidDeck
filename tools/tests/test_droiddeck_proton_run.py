@@ -123,5 +123,34 @@ class AttachTest(unittest.TestCase):
                          "Steam/steamapps/compatdata/4000000000")
 
 
+class BatchScriptLaunchTest(unittest.TestCase):
+    def test_bat_and_cmd_shortcuts_launch_through_proton_with_start_dir_and_options(self):
+        with tempfile.TemporaryDirectory() as root:
+            steam, tool = Path(root) / "Steam", Path(root) / "tool"
+            (steam / "steamapps" / "compatdata").mkdir(parents=True)
+            tool.mkdir()
+            (tool / "proton").write_text("")
+            game_dir = Path(root) / "Games" / "RetroPack"
+            game_dir.mkdir(parents=True)
+            for name in ("Launch.bat", "Play.cmd"):
+                with self.subTest(name=name):
+                    script = game_dir / name
+                    script.write_text("@echo off\r\n")
+                    started, dirs = [], []
+                    names = R["main"].__globals__
+                    with mock.patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(steam)}), \
+                         mock.patch.dict(names, {"tools": lambda r: {}, "startable": lambda r, f: {"t": (str(tool), "proton")},
+                                                 "mapping": lambda r: {}, "choose_tool": lambda *a: ("t", "test")}), \
+                         mock.patch("os.chdir", side_effect=dirs.append), \
+                         mock.patch("os.execve", side_effect=lambda entry, argv, env: started.append((argv, env))):
+                        R["main"](["--app", "2733369024", "--dir", str(game_dir), "--options", "-windowed", "--", str(script)])
+                    argv, env = started[0]
+                    self.assertEqual(argv[1:], ["waitforexitandrun", str(script), "-windowed"])
+                    self.assertEqual(dirs, [str(game_dir)])
+                    self.assertEqual(env["STEAM_COMPAT_DATA_PATH"], str(steam / "steamapps" / "compatdata" / "2733369024"))
+                    self.assertEqual(R["arguments"](str(script), ["-w"], "1280x720"),
+                                     ["explorer.exe", "/desktop=droiddeck,1280x720", "Z:" + str(script).replace("/", "\\"), "-w"])
+
+
 if __name__ == "__main__":
     unittest.main()

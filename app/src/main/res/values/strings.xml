@@ -446,7 +446,7 @@
     <string name="mode_added_remove_confirm">Remove?</string>
     <string name="games_add">Add game</string>
     <string name="games_add_title">Add a game:</string>
-    <string name="games_pick_exe_title">Pick the exe:</string>
+    <string name="games_pick_exe_title">Pick exe or script:</string>
     <string name="games_add_unreachable">This location is not available in the session</string>
     <string name="mode_added_exe_check">Check this exe</string>
     <string name="wincomp_title">Windows components</string>
@@ -3733,7 +3733,7 @@
     <string name="edit_steam_input_not_saved">Could not save the Steam Input setting. Close Steam and try again.</string>
     <string name="edit_steam_input_unavailable">Could not read this game\'s Steam Input setting.</string>
     <string name="edit_artwork">Artwork</string>
-    <string name="edit_other_exe">Other exe…</string>
+    <string name="edit_other_exe">Other exe or script…</string>
     <string name="edit_remove">Remove</string>
     <string name="art_cover">Cover</string>
     <string name="art_wide_cover">Wide cover</string>

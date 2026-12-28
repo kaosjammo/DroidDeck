@@ -272,4 +272,19 @@ class StoreLaunchTest {
         File(folder, "FSD/Binaries/WinGDK/FSD.exe").delete()
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "9NHFVWX1V7QJ"))
     }
+
+    @Test fun eaBatchLauncherAvoidsDoubleExpansionOnPercentAndMetacharacters() {
+        val sidecar = StoreGameSidecar(
+            Store.EA,
+            "Origin.OFR.99",
+            "EA Script",
+            exe = "Sub Dir (1)/Launch & %TEMP%^1.bat",
+            args = listOf("-flag=%TEMP%"),
+            launcher = StoreLaunch.LAUNCHER,
+        )
+        val text = StoreLaunch.launcherText(sidecar)
+        assertTrue(text.contains("set \"DD_EXE=%~dp0Sub Dir (1)\\Launch & %%TEMP%%^1.bat\""))
+        assertTrue(text.contains("call \"%%DD_EXE%%\" -flag=%%%%TEMP%%%% %*"))
+        assertTrue(text.contains("taskkill /f /im Origin.exe >nul 2>&1"))
+    }
 }

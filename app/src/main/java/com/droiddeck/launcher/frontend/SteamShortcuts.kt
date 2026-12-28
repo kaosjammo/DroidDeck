@@ -47,7 +47,8 @@ object SteamShortcuts {
 
     fun windowsShaped(exe: String): Boolean {
         val e = unquote(exe).lowercase()
-        return e.endsWith(".exe") || e.endsWith(".bat") || e.startsWith("c:\\") || e.startsWith("z:\\")
+        val leaf = e.substringAfterLast('/').substringAfterLast('\\')
+        return GameExePicker.isLaunchable(leaf) || e.startsWith("c:\\") || e.startsWith("z:\\")
     }
 
     /** The listable entries, and the ID of every raw entry, which droiddeck-proton-run matches whether listable or not. */

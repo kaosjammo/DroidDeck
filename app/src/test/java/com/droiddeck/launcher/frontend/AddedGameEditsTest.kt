@@ -138,4 +138,19 @@ class AddedGameEditsTest {
         assertNull(AddedGameArt.resolve(app, game).portrait)
         assertEquals(AddedGameArt.AUTO, auto.source)
     }
+
+    @Test fun switchingTargetToABatchScriptUpdatesTheListingOnTheSameAppId() {
+        val pick = exe("Games/Modded/Modded.exe")
+        val bat = exe("Games/Modded/StartModded.bat")
+        val game = (AddedGames.addExe(app, pick) as AddedGames.AddResult.Added).game
+        assertEquals(listOf("Modded.exe", "StartModded.bat"), game.candidates.map { it.name })
+
+        assertTrue(AddedGameEdits.setExe(app, game.folder.path, bat))
+        val updated = AddedGameEdits.game(app, game.folder.path)!!
+        assertEquals(bat.path, updated.exe.path)
+        assertEquals(game.appId, updated.appId)
+        val entry = listing().single()
+        assertEquals("/root/Storage/Games/Modded/StartModded.bat", entry.getString("exe"))
+        assertEquals(game.appId, entry.getLong("appid"))
+    }
 }

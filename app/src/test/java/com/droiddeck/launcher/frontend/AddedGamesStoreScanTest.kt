@@ -172,8 +172,14 @@ class AddedGamesStoreScanTest {
         val sidecar = StoreGameSidecar.read(folder)!!
         val outside = File(folder.parentFile, "outside-${folder.name}.exe").apply { writeText("x") }
         assertFalse(StoreLaunch.runsPicked(folder, sidecar, outside))
+        assertFalse(StoreLaunch.runsPicked(folder, sidecar, File(folder, StoreLaunch.LAUNCHER)))
         assertSame(sidecar, StoreLaunch.launching(folder, sidecar, outside))
         assertTrue(StoreLaunch.runsPicked(folder, sidecar, File(folder, "Game.exe")))
+        val script = File(folder, "Start.bat").apply { writeText("@echo off\r\n") }
+        assertTrue(StoreLaunch.runsPicked(folder, sidecar, script))
+        val text = StoreLaunch.launcherText(StoreLaunch.launching(folder, sidecar, script))
+        assertTrue(text.contains("set \"DD_EXE=%~dp0Start.bat\""))
+        assertTrue(text.contains("call \"%%DD_EXE%%\" %*"))
         val gog = StoreGameSidecar(Store.GOG, "1", "Gog", "Game.exe", launcher = StoreLaunch.LAUNCHER)
         assertFalse(StoreLaunch.runsPicked(folder, gog, File(folder, "Game.exe")))
     }
@@ -254,6 +260,20 @@ class AddedGamesStoreScanTest {
         assertEquals("-dx11", games.single { it.folder.absolutePath == ea.absolutePath }.launchOptions)
         assertEquals("", games.single { it.folder.absolutePath == gog.absolutePath }.launchOptions)
         assertTrue(AddedGames.writeListing(app, games).readText().contains("\"launch\":\"-dx11\""))
+    }
+
+    @Test fun aBatchTargetIsNotReroutedToASteamAppId() {
+        val root = File(app.filesDir, "batch-route-games").apply { mkdirs() }
+        val folder = File(root, "ModPack").apply { mkdirs() }
+        File(folder, "ModPack.bat").writeText("@echo off\r\n")
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, listOf(root.path))
+        val first = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        val config = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.local/share/Steam/userdata/123/config").apply { mkdirs() }
+        File(config, ".droiddeck-routes.json").writeText(org.json.JSONObject().put(first.appId.toString(), 620).toString())
+        val scanned = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
+        assertFalse(scanned.steamProgram)
+        assertNull(scanned.steamAppId)
     }
 
     @Test fun anEaGameWithoutSavedLaunchOptionsHasNone() {

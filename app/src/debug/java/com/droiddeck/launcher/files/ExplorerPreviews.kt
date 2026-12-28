@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import com.droiddeck.launcher.ui.PickKind
 import com.droiddeck.launcher.ui.PreviewCase
 import com.droiddeck.launcher.ui.PreviewHost
 import java.io.File
@@ -15,7 +16,7 @@ private fun sampleFolder(context: Context): File {
     if (home.isDirectory) return home
     home.mkdirs()
     listOf("Emulation", "Mods", "Screenshots", "Backups").forEach { File(home, it).mkdir() }
-    val sizes = mapOf("Balatro-mod-pack.zip" to 4_800_000, "Hollow Knight saves.7z" to 380_000, "Setup.exe" to 9_200_000, "Trailer.mp4" to 6_400_000, "Theme song.mp3" to 3_100_000,
+    val sizes = mapOf("Balatro-mod-pack.zip" to 4_800_000, "Hollow Knight saves.7z" to 380_000, "Setup.exe" to 9_200_000, "Launch.bat" to 1_200, "Play.cmd" to 850, "Trailer.mp4" to 6_400_000, "Theme song.mp3" to 3_100_000,
         "Manual.pdf" to 1_200_000, "notes.txt" to 2_400, "launcher.apk" to 7_700_000, "user.sav" to 65_536)
     sizes.forEach { (name, size) -> java.io.RandomAccessFile(File(home, name), "rw").use { it.setLength(size.toLong()) } }
     val picture = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF3D7EA6.toInt()) }
@@ -54,4 +55,5 @@ internal val explorerPreviewCases: List<PreviewCase> = listOf(
     PreviewCase("files-properties") { Explorer { dialog = ExplorerDialog.Properties(listOf(entry("Manual.pdf"))) } },
     PreviewCase("files-open-with") { Explorer { onAddGame = {}; dialog = ExplorerDialog.OpenWith(File(it, "Setup.exe")) } },
     PreviewCase("files-pick-folder") { Explorer(pick = PickRequest(true, emptyList(), "Choose a ROMs folder") {}) },
+    PreviewCase("files-pick-game") { Explorer(pick = PickRequest(false, PickKind.EXE.extensions.toList(), "Pick exe or script:", forGames = true) {}) },
 )

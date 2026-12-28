@@ -3,6 +3,7 @@ package com.droiddeck.launcher.stores
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.frontend.AddedGames
+import com.droiddeck.launcher.frontend.GameExePicker
 import com.droiddeck.launcher.frontend.Library
 import java.io.File
 import java.util.concurrent.FutureTask
@@ -105,7 +106,13 @@ object StoreLaunch {
             lines += "del \"%~dp0$EA_ENV\""
             lines += ":run"
             lines += "if exist \"$EA_ORIGIN\" start \"\" \"$EA_ORIGIN\""
-            lines += "$run %*"
+            if (GameExePicker.isBatchScript(sidecar.exe)) {
+                val callArgs = sidecar.args.joinToString(" ") { quoteArg(it).replace("%", "%%%%") }
+                lines += "set \"DD_EXE=%~dp0$exe\""
+                lines += "call \"%%DD_EXE%%\"" + (if (callArgs.isNotEmpty()) " $callArgs" else "") + " %*"
+            } else {
+                lines += "$run %*"
+            }
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
         } else if (sidecar.store == Store.GOG) {
             lines += "$run %*"
@@ -183,7 +190,10 @@ object StoreLaunch {
 
     fun runsPicked(folder: File, sidecar: StoreGameSidecar, exe: File): Boolean =
         sidecar.store in SESSION_LAUNCHERS && sidecar.launcher == LAUNCHER && exe.isFile &&
-            runCatching { exe.canonicalPath.startsWith(folder.canonicalPath + File.separator) }.getOrDefault(false)
+            runCatching {
+                val target = exe.canonicalPath
+                target.startsWith(folder.canonicalPath + File.separator) && target != File(folder, LAUNCHER).canonicalPath
+            }.getOrDefault(false)
 
     fun launching(folder: File, sidecar: StoreGameSidecar, picked: File?): StoreGameSidecar {
         if (picked == null || !runsPicked(folder, sidecar, picked)) return sidecar

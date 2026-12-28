@@ -50,10 +50,11 @@ import com.droiddeck.launcher.files.FilePickerActivity
 import com.droiddeck.launcher.files.InAppFilePicker
 import com.droiddeck.launcher.files.StorageRoot
 import com.droiddeck.launcher.files.StorageRoots
+import com.droiddeck.launcher.frontend.GameExePicker
 import java.io.File
 
 internal enum class PickKind(val extensions: Set<String>) {
-    EXE(setOf("exe")),
+    EXE(GameExePicker.EXTENSIONS),
     IMAGE(setOf("png", "jpg", "jpeg", "webp", "ico")),
 }
 
