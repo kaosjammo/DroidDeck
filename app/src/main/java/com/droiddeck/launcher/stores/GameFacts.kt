@@ -51,11 +51,16 @@ object GameFacts {
 
     fun cachedSteamApp(context: Context, title: String): Lookup<Long>? = cached(context, "steam-app", title, readSteamApp)
 
+    private fun readHltb(title: String): (JSONObject) -> Hltb? =
+        { o -> Hltb(o.optInt("main"), o.optInt("extras"), o.optInt("completionist"), o.optString("url").ifEmpty { hltbSearch(title) }).takeUnless { it.isEmpty } }
+
     fun hltb(context: Context, title: String): Hltb? =
         remembered(context, "hltb", title,
-            read = { o -> Hltb(o.optInt("main"), o.optInt("extras"), o.optInt("completionist"), o.optString("url").ifEmpty { hltbSearch(title) }).takeUnless { it.isEmpty } },
+            read = readHltb(title),
             write = { o, v -> o.put("main", v.main).put("extras", v.extras).put("completionist", v.completionist).put("url", v.url) },
         ) { searchHltb(title) }
+
+    fun cachedHltb(context: Context, title: String): Lookup<Hltb>? = cached(context, "hltb", title, readHltb(title))
 
     private fun metacriticSearch(title: String) = "https://www.metacritic.com/search/${encodePath(TitleMatch.searchTerm(title))}/?category=13"
     private fun hltbSearch(title: String) = "$HLTB/?q=${URLEncoder.encode(TitleMatch.searchTerm(title), "UTF-8")}"
@@ -183,7 +188,11 @@ object GameFacts {
     }
 
     private const val HLTB = "https://howlongtobeat.com"
+    private const val HLTB_SPACING_MS = 1_000L
     private val hltbHeaders = mapOf("Referer" to "$HLTB/", "Origin" to HLTB)
+    private val hltbLock = Any()
+    private var hltbNext = 0L
+    private var hltbBackoff = 0L
     @Volatile private var hltbToken: Pair<String, Long>? = null
 
     private fun hltbToken(renew: Boolean): String? {
@@ -193,6 +202,20 @@ object GameFacts {
         val token = runCatching { JSONObject(body).optString("token") }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
         hltbToken = token to now
         return token
+    }
+
+    private fun hltbPost(request: String): String? = synchronized(hltbLock) {
+        val wait = hltbNext - System.currentTimeMillis()
+        if (wait > 0) Thread.sleep(wait)
+        var body: String? = null
+        for (renew in listOf(false, true)) {
+            val token = hltbToken(renew) ?: break
+            body = StoreNet.postJson("$HLTB/api/search/site", request, timeoutMs = TIMEOUT_MS, headers = hltbHeaders + ("x-auth-token" to token))
+            if (body != null) break
+        }
+        hltbBackoff = if (body == null) (hltbBackoff * 2).coerceIn(5_000L, 60_000L) else 0L
+        hltbNext = System.currentTimeMillis() + HLTB_SPACING_MS + hltbBackoff
+        body
     }
 
     private fun searchHltb(title: String): Fetched<Hltb> {
@@ -209,13 +232,7 @@ object GameFacts {
                 .put("filter", "").put("sort", 0).put("randomizer", 0))
             .put("useCache", true)
             .toString()
-        var body: String? = null
-        for (renew in listOf(false, true)) {
-            val token = hltbToken(renew) ?: return Fetched.Failed
-            body = StoreNet.postJson("$HLTB/api/search/site", request, timeoutMs = TIMEOUT_MS, headers = hltbHeaders + ("x-auth-token" to token))
-            if (body != null) break
-        }
-        if (body == null) return Fetched.Failed
+        val body = hltbPost(request) ?: return Fetched.Failed
         return runCatching {
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             val games = (0 until data.length()).mapNotNull { data.optJSONObject(it) }

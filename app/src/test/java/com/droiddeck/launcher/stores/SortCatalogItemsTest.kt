@@ -61,6 +61,32 @@ class SortCatalogItemsTest {
         )
     }
 
+    @Test fun storyLengthSortsPutMissingAndZeroLastInBothDirectionsWithTitleTieBreaking() {
+        val items = listOf(
+            item("1", "Zelda"),
+            item("2", "alpha"),
+            item("3", "Beta"),
+            item("4", "Gamma"),
+            item("5", "Delta"),
+            item("6", "epsilon"),
+        )
+        val mainStory = mapOf(
+            "gog:1" to 0,
+            "gog:2" to 21_600,
+            "gog:3" to 72_000,
+            "gog:4" to 21_600,
+            "gog:5" to -10,
+        )
+        assertEquals(
+            listOf("alpha", "Gamma", "Beta", "Delta", "epsilon", "Zelda"),
+            sortGames(items, "storyAsc", { it.title }, { "" }, mainStory = { mainStory[it.key] ?: 0 }).map { it.title },
+        )
+        assertEquals(
+            listOf("Beta", "alpha", "Gamma", "Delta", "epsilon", "Zelda"),
+            sortGames(items, "storyDesc", { it.title }, { "" }, mainStory = { mainStory[it.key] ?: 0 }).map { it.title },
+        )
+    }
+
     @Test fun unknownSortKeepsTheCatalogsOwnOrder() {
         val items = listOf(item("1", "Zelda"), item("2", "alpha"))
         assertEquals(listOf("Zelda", "alpha"), sortCatalogItems(items, "whatever").map { it.title })

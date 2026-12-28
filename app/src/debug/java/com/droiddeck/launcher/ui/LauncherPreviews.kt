@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,6 +57,7 @@ private fun NpuFlow(percent: Int) = PreviewHost {
 @DroidDeckPreviews @Composable private fun LibraryPreview() = Launcher("games")
 @DroidDeckPreviews @Composable private fun LibraryEmptyPreview() = Launcher("games", games = emptyList())
 @DroidDeckPreviews @Composable private fun LibraryRatingsPreview() = RatedLibrary()
+@DroidDeckPreviews @Composable private fun LibrarySortMenuPreview() = LibrarySortMenu()
 @DroidDeckPreviews @Composable private fun LibraryNonSteamPreview() = NonSteamLibrary(expanded = true)
 @DroidDeckPreviews @Composable private fun LibraryNonSteamCollapsedPreview() = NonSteamLibrary(expanded = false)
 
@@ -111,6 +113,51 @@ private fun RatedLibrary() {
         }
     }
     PreviewHost { FrontEndScreen(sampleState(navigate = "games", storesSort = "metacriticDesc"), sampleActions) }
+}
+
+@Composable
+private fun LibrarySortMenu() {
+    val context = LocalContext.current
+    remember {
+        SessionPrefs.setLibraryShowTitle(context, true)
+        val story = mapOf(
+            620 to 30_600, 504230 to 28_800, 1145360 to 82_800, 367520 to 97_200, 413150 to 190_800,
+            2379780 to 25_200, 588650 to 50_400, 105600 to 183_600, 1794680 to 0, 646570 to 0,
+        )
+        for ((id, seconds) in story) {
+            com.droiddeck.launcher.stores.LibraryStoryTimes.mainStory["app:$id"] = seconds
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            SessionPrefs.setLibraryShowTitle(context, false)
+            LibraryDisplay.load(context)
+        }
+    }
+    PreviewHost {
+        FrontEndScreen(sampleState(navigate = "games", storesSort = "storyAsc"), sampleActions)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val pill = with(androidx.compose.ui.platform.LocalDensity.current) {
+                androidx.compose.ui.geometry.Rect(
+                    androidx.compose.ui.geometry.Offset((maxWidth - 104.dp).toPx(), 64.dp.toPx()),
+                    androidx.compose.ui.geometry.Size(32.dp.toPx(), 32.dp.toPx()),
+                )
+            }
+            val accent = LocalPalette.current.signal
+            val sorts = librarySortOptions(ratings = true)
+            StepOut(
+                open = true, pill = pill, preferredSide = StepSide.Left, accent = accent,
+                onDismiss = {}, onClosed = {}, pillCorner = 8.dp, items = sorts.size,
+                handle = {
+                    androidx.compose.material3.Icon(
+                        androidx.compose.material.icons.Icons.AutoMirrored.Filled.Sort, null, tint = accent, modifier = Modifier.size(18.dp),
+                    )
+                },
+            ) {
+                LibrarySortChoices(sorts, current = "storyAsc") {}
+            }
+        }
+    }
 }
 /** A Library with games from several stores, each tile naming its store. */
 @Composable
@@ -401,6 +448,7 @@ internal val previewCases: List<PreviewCase> = com.droiddeck.launcher.files.expl
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
+    PreviewCase("library-sort-menu", storesLoaded) { LibrarySortMenu() },
     PreviewCase("library-store-names", storesLoaded) { StoreNamesLibrary() },
     PreviewCase("library-non-steam", storesLoaded) { NonSteamLibrary(expanded = true) },
     PreviewCase("library-non-steam-collapsed", storesLoaded) { NonSteamLibrary(expanded = false) },

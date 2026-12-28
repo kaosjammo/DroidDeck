@@ -121,6 +121,7 @@ import com.droiddeck.launcher.playback.SoundtrackController
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.LibraryScores
+import com.droiddeck.launcher.stores.LibraryStoryTimes
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreSizes
 import com.droiddeck.launcher.stores.StoresState
@@ -537,7 +538,27 @@ internal fun LibraryPage(
     var ratingsWaited by remember(ratingSort) { mutableStateOf(false) }
     LaunchedEffect(ratingSort) { if (ratingSort) { kotlinx.coroutines.delay(8_000); ratingsWaited = true } }
     val ratingsPending = ratingSort && !ratingsWaited && candidates.any { !LibraryScores.known(it.key) }
-    val sortPending = sizesPending || ratingsPending
+    val open = selected.takeIf { it.startsWith(if (soundMode) "sound:" else "app:") }
+    val storySort = !soundMode && sort in SessionPrefs.STORY_SORTS
+    var storyToken by remember(storySort) { mutableIntStateOf(0) }
+    var storyWaited by remember(storySort) { mutableStateOf(false) }
+    LaunchedEffect(storySort) { if (storySort) { kotlinx.coroutines.delay(8_000); storyWaited = true } }
+    LaunchedEffect(storySort, open == null, candidates.map { it.key to it.title }) {
+        if (!storySort || open != null) return@LaunchedEffect
+        val wants = candidates.map { LibraryStoryTimes.Want(it.key, it.title) }
+        var token = 0
+        try {
+            while (true) {
+                token = LibraryStoryTimes.request(ctx, wants)
+                storyToken = token
+                kotlinx.coroutines.delay(60_000)
+            }
+        } finally { LibraryStoryTimes.release(token) }
+    }
+    val storyPending = storySort && !storyWaited &&
+        (storyToken == 0 || LibraryStoryTimes.settled < storyToken) &&
+        candidates.any { !LibraryStoryTimes.known(it.key, it.title) }
+    val sortPending = sizesPending || ratingsPending || storyPending
     val sorted = sortGames(
         candidates, sort, title = { it.title }, releaseDate = { it.item?.releaseDate.orEmpty() },
         lastPlayed = { e -> entryTime(e.game?.lastPlayed, e.storeKey?.let { lastPlayed[it] }) },
@@ -545,6 +566,7 @@ internal fun LibraryPage(
         size = { e -> sizeOf(e) ?: 0L },
         metacritic = { e -> LibraryScores.metacritic[e.key] ?: 0 },
         steamRating = { e -> LibraryScores.steam[e.key]?.rating ?: -1.0 },
+        mainStory = { e -> LibraryStoryTimes.mainStory[e.key] ?: 0 },
     )
     var stable by remember { mutableStateOf(emptyList<LibraryEntry>()) }
     val ordered = if (sortPending) retainOrder(candidates, stable) { it.key } else sorted
@@ -562,7 +584,6 @@ internal fun LibraryPage(
     val nonSteamShown = if (nonSteamExpanded) nonSteamTotal else 0
     val split = visible.count { it.installed }.takeIf { it in 1 until visible.size } ?: 0
 
-    val open = selected.takeIf { it.startsWith(if (soundMode) "sound:" else "app:") }
     val back = { onSelect(if (soundMode) "soundtracks" else "games") }
     BackHandler(enabled = open == null && LibraryView.query.isNotEmpty()) { LibraryView.query = "" }
     BackHandler(enabled = open != null) { back() }
@@ -1607,16 +1628,45 @@ internal fun DisplayButton(ratings: Boolean = false, storeNames: Boolean = false
     }
 }
 
-/** The sort the Library uses: Soundtracks have no ratings, so a saved rating sort falls back to the first sort there. */
+/** Soundtracks have no ratings or story times, so saved game-only sorts fall back to the first sort there. */
 internal fun librarySort(saved: String, ratings: Boolean): String =
-    saved.takeIf { ratings || it !in SessionPrefs.RATING_SORTS } ?: SessionPrefs.STORES_SORTS.first()
+    saved.takeIf { ratings || it !in SessionPrefs.GAME_ONLY_SORTS } ?: SessionPrefs.STORES_SORTS.first()
+
+internal fun librarySortOptions(ratings: Boolean): List<String> =
+    if (ratings) SessionPrefs.STORES_SORTS else SessionPrefs.STORES_SORTS - SessionPrefs.GAME_ONLY_SORTS
+
+@Composable
+internal fun StepOutScope.LibrarySortChoices(sorts: List<String>, current: String, onPick: (String) -> Unit) {
+    StepTitle(stringResource(R.string.stores_sort))
+    StepList {
+        sorts.forEachIndexed { i, sort ->
+            val label = when (sort) {
+                "lastPlayed" -> stringResource(R.string.stores_sort_last_played)
+                "recentlyInstalled" -> stringResource(R.string.stores_sort_recently_installed)
+                "titleAsc" -> stringResource(R.string.stores_sort_title_asc)
+                "titleDesc" -> stringResource(R.string.stores_sort_title_desc)
+                "sizeDesc" -> stringResource(R.string.stores_sort_size_desc)
+                "sizeAsc" -> stringResource(R.string.stores_sort_size_asc)
+                "metacriticDesc" -> stringResource(R.string.stores_sort_metacritic)
+                "steamRatingDesc" -> stringResource(R.string.stores_sort_steam_rating)
+                "storyAsc" -> stringResource(R.string.stores_sort_story_asc)
+                "storyDesc" -> stringResource(R.string.stores_sort_story_desc)
+                else -> stringResource(R.string.stores_sort_release_date)
+            }
+            StepChoice(
+                label, selected = sort == current, enabled = open,
+                modifier = Modifier.fillMaxWidth().stepItem(i).then(if (sort == current) Modifier.focusRequester(first) else Modifier),
+            ) { onPick(sort) }
+        }
+    }
+}
 
 @Composable
 private fun SortButton(s: FrontEndState, a: FrontEndActions, ratings: Boolean) {
     val pal = LocalPalette.current
     val title = stringResource(R.string.stores_sort)
     var at by remember { mutableStateOf<Rect?>(null) }
-    val sorts = if (ratings) SessionPrefs.STORES_SORTS else SessionPrefs.STORES_SORTS - SessionPrefs.RATING_SORTS
+    val sorts = librarySortOptions(ratings)
     val current = librarySort(s.storesSort, ratings)
     Box(Modifier.onGloballyPositioned { at = it.boundsInRoot() }) {
         HeaderIconButton(title, Icons.Filled.Sort, "sort") {
@@ -1625,28 +1675,9 @@ private fun SortButton(s: FrontEndState, a: FrontEndActions, ratings: Boolean) {
                 anchor = from, side = StepSide.Left, accent = pal.signal, pillCorner = 8.dp, items = sorts.size,
                 handle = { Icon(Icons.Filled.Sort, null, tint = pal.signal, modifier = Modifier.size(18.dp)) },
             ) {
-                StepTitle(title)
-                StepList {
-                    sorts.forEachIndexed { i, sort ->
-                        val label = when (sort) {
-                            "lastPlayed" -> stringResource(R.string.stores_sort_last_played)
-                            "recentlyInstalled" -> stringResource(R.string.stores_sort_recently_installed)
-                            "titleAsc" -> stringResource(R.string.stores_sort_title_asc)
-                            "titleDesc" -> stringResource(R.string.stores_sort_title_desc)
-                            "sizeDesc" -> stringResource(R.string.stores_sort_size_desc)
-                            "sizeAsc" -> stringResource(R.string.stores_sort_size_asc)
-                            "metacriticDesc" -> stringResource(R.string.stores_sort_metacritic)
-                            "steamRatingDesc" -> stringResource(R.string.stores_sort_steam_rating)
-                            else -> stringResource(R.string.stores_sort_release_date)
-                        }
-                        StepChoice(
-                            label, selected = sort == current, enabled = open,
-                            modifier = Modifier.fillMaxWidth().stepItem(i).then(if (sort == current) Modifier.focusRequester(first) else Modifier),
-                        ) {
-                            a.onStoresSort(sort)
-                            Steps.fold()
-                        }
-                    }
+                LibrarySortChoices(sorts, current) { sort ->
+                    a.onStoresSort(sort)
+                    Steps.fold()
                 }
             })
         }

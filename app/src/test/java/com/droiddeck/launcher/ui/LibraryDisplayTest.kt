@@ -50,6 +50,30 @@ class LibraryDisplayTest {
     @Test fun soundtracksFallBackFromARatingSortButGamesKeepIt() {
         assertEquals("metacriticDesc", librarySort("metacriticDesc", ratings = true))
         assertEquals("lastPlayed", librarySort("steamRatingDesc", ratings = false))
+        assertEquals("storyAsc", librarySort("storyAsc", ratings = true))
+        assertEquals("storyDesc", librarySort("storyDesc", ratings = true))
+        assertEquals("lastPlayed", librarySort("storyAsc", ratings = false))
+        assertEquals("lastPlayed", librarySort("storyDesc", ratings = false))
         assertEquals("titleAsc", librarySort("titleAsc", ratings = false))
+    }
+
+    @Test fun soundtrackSortMenuHidesGameOnlySorts() {
+        val gameSorts = librarySortOptions(ratings = true)
+        val soundtrackSorts = librarySortOptions(ratings = false)
+        assertTrue("storyAsc" in gameSorts)
+        assertTrue("storyDesc" in gameSorts)
+        assertFalse("storyAsc" in soundtrackSorts)
+        assertFalse("storyDesc" in soundtrackSorts)
+        assertFalse("metacriticDesc" in soundtrackSorts)
+        assertFalse("steamRatingDesc" in soundtrackSorts)
+    }
+
+    @Test fun storesSortPersistsStorySortsAndRejectsUnknown() {
+        com.droiddeck.launcher.session.SessionPrefs.setStoresSort(context, "storyAsc")
+        assertEquals("storyAsc", com.droiddeck.launcher.session.SessionPrefs.storesSort(context))
+        com.droiddeck.launcher.session.SessionPrefs.setStoresSort(context, "storyDesc")
+        assertEquals("storyDesc", com.droiddeck.launcher.session.SessionPrefs.storesSort(context))
+        com.droiddeck.launcher.session.SessionPrefs.setStoresSort(context, "notASort")
+        assertEquals("lastPlayed", com.droiddeck.launcher.session.SessionPrefs.storesSort(context))
     }
 }
