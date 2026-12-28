@@ -74,4 +74,14 @@ class GameExePickerTest {
         java.nio.file.Files.createSymbolicLink(File(game, "Alias.bat").toPath(), external.toPath())
         assertEquals(listOf("Clean.bat"), GameExePicker.rank(game).exes.map { it.name })
     }
+
+    @Test fun manyJunkBatchScriptsDoNotExhaustExecutableDiscovery() {
+        val game = tmp.newFolder("ManyScripts")
+        for (i in 0 until 405) {
+            file(game, "install_%03d.bat".format(i))
+        }
+        file(game, "bin/MyGame.exe")
+        val ranking = GameExePicker.rank(game)
+        assertEquals(listOf("MyGame.exe"), ranking.exes.map { it.name })
+    }
 }

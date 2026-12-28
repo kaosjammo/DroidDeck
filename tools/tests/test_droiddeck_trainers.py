@@ -68,6 +68,30 @@ class GameTest(unittest.TestCase):
         with listing, table:
             self.assertFalse(game.lasts(0.2))
 
+    def test_script_target_tracks_game_exe_across_steam_and_nosteam_paths(self):
+        script = "/root/Games/Game/scripts/Launch.cmd"
+        game = T["Game"](script, ["/root/Games/Game/Trainer.exe"], root="/root/Games/Game")
+        for non_game in (
+            ["C:\\windows\\system32\\cmd.exe", "/c", "Z:\\root\\Games\\Game\\scripts\\Launch.cmd"],
+            ["/root/proton/files/bin/wine64-preloader", "C:\\windows\\system32\\cmd.exe", "/c", script],
+            ["C:\\windows\\system32\\steam.exe", "Z:\\root\\Games\\Game\\scripts\\Launch.cmd"],
+            ["Z:\\root\\Games\\Game\\Trainer.exe"],
+            ["Z:\\root\\Other\\scripts\\Unrelated.exe"],
+        ):
+            self.assertIsNone(self.pid(game, non_game), non_game)
+
+        self.assertEqual(self.pid(game, ["Z:\\root\\Games\\Game\\bin\\Real.exe"]), "100")
+        self.assertEqual(self.pid(game, ["/root/proton/files/bin/wine64-preloader", "/root/Games/Game/bin/Real.exe"]), "100")
+
+        listing, table = processes(["Z:\\root\\Games\\Game\\Helper.exe"])
+        with listing, table:
+            with mock.patch.dict(G, {"environment": lambda pid: {G["MARK"]: "1"}}):
+                self.assertIsNone(game.pid())
+
+        listing, table = processes()
+        with listing, table:
+            self.assertFalse(game.lasts(0.2))
+
 
 class MarkTest(unittest.TestCase):
     def test_droiddeck_bionic_keeps_the_mark(self):
@@ -150,7 +174,7 @@ class MainTest(unittest.TestCase):
             class Game:
                 name = "game.exe"
 
-                def __init__(self, path, trainers):
+                def __init__(self, path, trainers, root=None):
                     pass
 
                 def wait(self, seconds):

@@ -109,7 +109,8 @@ object StoreLaunch {
             if (GameExePicker.isBatchScript(sidecar.exe)) {
                 val callArgs = sidecar.args.joinToString(" ") { quoteArg(it).replace("%", "%%%%") }
                 lines += "set \"DD_EXE=%~dp0$exe\""
-                lines += "call \"%%DD_EXE%%\"" + (if (callArgs.isNotEmpty()) " $callArgs" else "") + " %*"
+                lines += "set DD_FWD=%*"
+                lines += "call \"%%DD_EXE%%\"" + (if (callArgs.isNotEmpty()) " $callArgs" else "") + " %%DD_FWD%%"
             } else {
                 lines += "$run %*"
             }

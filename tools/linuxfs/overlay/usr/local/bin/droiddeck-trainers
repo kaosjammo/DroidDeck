@@ -89,20 +89,36 @@ class Game:
     """The game: its own program, or another one of its folder once it was seen (a launcher that starts the
     game and quits). The trainers themselves often sit in that folder and do not count."""
 
-    def __init__(self, path, trainers=()):
+    def __init__(self, path, trainers=(), root=None):
         self.name = leaf(path)
-        self.folder = "/%s/" % leaf(os.path.dirname(path)) if os.path.dirname(path).strip("/") else None
+        self.script = self.name.endswith((".bat", ".cmd"))
+        self.folders = []
+        parent = os.path.dirname(path).rstrip("/")
+        norm_root = root.rstrip("/") if root else ""
+        candidates = (norm_root,) if norm_root and (parent == norm_root or parent.startswith(norm_root + "/")) else (parent, norm_root)
+        for candidate in candidates:
+            if candidate and candidate.strip("/"):
+                folder = "/%s/" % leaf(candidate)
+                if folder not in self.folders:
+                    self.folders.append(folder)
+        self.folder = self.folders[0] if self.folders else None
         self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
         self.seen = False
+
+    def _in_folder(self, path):
+        normalized = path.replace("\\", "/").lower()
+        return any(folder in normalized for folder in self.folders)
 
     def pid(self):
         other = None
         for pid, path in programs():
-            if leaf(path) == self.name:
+            if not self.script and leaf(path) == self.name:
                 self.seen = True
                 return pid
-            if self.seen and self.folder and self.folder in path.replace("\\", "/").lower() \
+            if (self.seen or self.script) and self._in_folder(path) \
                     and leaf(path) not in self.trainers and MARK not in environment(pid):
+                if self.script:
+                    self.seen = True
                 other = pid
         return other
 
@@ -228,7 +244,8 @@ def main(argv):
         say("the Proton runner is missing")
         return 0
     entries = [entry for entry in entries if isinstance(entry, dict)]
-    game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries])
+    root = next((str(entry.get("dir", "")) for entry in entries if isinstance(entry.get("dir"), str) and entry.get("dir")), None)
+    game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries], root=root)
     if not game.name or not game.wait(WAIT_SECONDS):
         say("the game did not start; trainers not started")
         return 0

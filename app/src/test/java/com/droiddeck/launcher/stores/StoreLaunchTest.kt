@@ -273,18 +273,93 @@ class StoreLaunchTest {
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "9NHFVWX1V7QJ"))
     }
 
+    private fun expandBatchPercents(line: String, env: Map<String, String>, dp0: String, forwarded: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < line.length) {
+            if (line[i] != '%') {
+                out.append(line[i++])
+                continue
+            }
+            if (line.startsWith("%~dp0", i)) {
+                out.append(dp0)
+                i += 5
+                continue
+            }
+            if (line.startsWith("%*", i)) {
+                out.append(forwarded)
+                i += 2
+                continue
+            }
+            if (i + 1 < line.length && line[i + 1] == '%') {
+                out.append('%')
+                i += 2
+                continue
+            }
+            val end = line.indexOf('%', i + 1)
+            if (end > i + 1) {
+                val name = line.substring(i + 1, end)
+                out.append(env[name] ?: "")
+                i = end + 1
+            } else {
+                out.append(line[i++])
+            }
+        }
+        return out.toString()
+    }
+
+    private fun simulateEaBatchCall(script: String, env: Map<String, String>, dp0: String, forwarded: String): String {
+        val vars = env.toMutableMap()
+        for (raw in script.split("\r\n")) {
+            val line = raw.trim()
+            if (line.startsWith("set \"") && line.endsWith("\"")) {
+                val expanded = expandBatchPercents(line.substring(5, line.length - 1), vars, dp0, forwarded)
+                val eq = expanded.indexOf('=')
+                if (eq > 0) vars[expanded.substring(0, eq)] = expanded.substring(eq + 1)
+            } else if (line.startsWith("set ")) {
+                val expanded = expandBatchPercents(line.removePrefix("set "), vars, dp0, forwarded)
+                val eq = expanded.indexOf('=')
+                if (eq > 0) {
+                    val value = expanded.substring(eq + 1)
+                    if (value.isEmpty()) vars.remove(expanded.substring(0, eq)) else vars[expanded.substring(0, eq)] = value
+                }
+            } else if (line.startsWith("call ")) {
+                val pass1 = expandBatchPercents(line.removePrefix("call "), vars, dp0, forwarded)
+                return expandBatchPercents(pass1, vars, dp0, forwarded).trim()
+            }
+        }
+        error("No call line found in EA batch launcher")
+    }
+
     @Test fun eaBatchLauncherAvoidsDoubleExpansionOnPercentAndMetacharacters() {
         val sidecar = StoreGameSidecar(
             Store.EA,
             "Origin.OFR.99",
             "EA Script",
             exe = "Sub Dir (1)/Launch & %TEMP%^1.bat",
-            args = listOf("-flag=%TEMP%"),
+            args = listOf("-flag=%TEMP%", "-unset=%UNSET_VAR%"),
             launcher = StoreLaunch.LAUNCHER,
         )
         val text = StoreLaunch.launcherText(sidecar)
         assertTrue(text.contains("set \"DD_EXE=%~dp0Sub Dir (1)\\Launch & %%TEMP%%^1.bat\""))
-        assertTrue(text.contains("call \"%%DD_EXE%%\" -flag=%%%%TEMP%%%% %*"))
+        assertTrue(text.contains("set DD_FWD=%*"))
+        assertTrue(text.contains("call \"%%DD_EXE%%\" -flag=%%%%TEMP%%%% -unset=%%%%UNSET_VAR%%%% %%DD_FWD%%"))
         assertTrue(text.contains("taskkill /f /im Origin.exe >nul 2>&1"))
+
+        val env = mapOf("TEMP" to "C:\\Temp", "NAME" to "Alice")
+        val invoked = simulateEaBatchCall(text, env, "Z:\\EA\\", "--profile=%NAME% --missing=%MISSING%")
+        assertEquals(
+            "\"Z:\\EA\\Sub Dir (1)\\Launch & %TEMP%^1.bat\" -flag=%TEMP% -unset=%UNSET_VAR% --profile=%NAME% --missing=%MISSING%",
+            invoked,
+        )
+
+        val noArgsSidecar = sidecar.copy(args = emptyList())
+        val noArgsInvoked = simulateEaBatchCall(StoreLaunch.launcherText(noArgsSidecar), env, "Z:\\EA\\", "--profile=%NAME% --missing=%MISSING%")
+        assertEquals(
+            "\"Z:\\EA\\Sub Dir (1)\\Launch & %TEMP%^1.bat\" --profile=%NAME% --missing=%MISSING%",
+            noArgsInvoked,
+        )
+        val emptyFwd = simulateEaBatchCall(StoreLaunch.launcherText(noArgsSidecar), env + ("DD_FWD" to "stale"), "Z:\\EA\\", "")
+        assertEquals("\"Z:\\EA\\Sub Dir (1)\\Launch & %TEMP%^1.bat\"", emptyFwd)
     }
 }

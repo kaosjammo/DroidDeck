@@ -70,6 +70,7 @@ object GameExePicker {
     private fun collect(folder: File): List<Pair<File, Int>> {
         val found = ArrayList<Pair<File, Int>>()
         var visited = 0
+        var scriptsVisited = 0
         var level = listOf(folder)
         var depth = 0
         walk@ while (level.isNotEmpty()) {
@@ -84,7 +85,12 @@ object GameExePicker {
                         visited++
                         if (depth < MAX_DEPTH && !skipDir(f, f.relativeTo(folder).invariantSeparatorsPath)) next.add(f)
                     } else if (attrs.isRegularFile && !f.name.startsWith(".") && isLaunchable(f.name)) {
-                        visited++
+                        if (isBatchScript(f.name)) {
+                            if (scriptsVisited >= WALK_BUDGET) continue
+                            scriptsVisited++
+                        } else {
+                            visited++
+                        }
                         if (!JUNK_EXE_RE.matches(f.nameWithoutExtension)) found.add(f to depth)
                     }
                 }
