@@ -82,6 +82,16 @@ class HumbleStoreTest {
         assertEquals("https://www.humblebundle.com/store/psychonauts", HumbleStore.productUrl("store/psychonauts", "psychonauts"))
         assertEquals("https://www.humblebundle.com/store/psychonauts", HumbleStore.productUrl("", "psychonauts"))
         assertEquals("https://www.humblebundle.com/store/psychonauts", HumbleStore.productUrl("https://www.humblebundle.com/store/psychonauts", "psychonauts"))
+        assertEquals("https://www.humblebundle.com/store/psychonauts", HumbleStore.productUrl("https://evil.example/store/psychonauts", "psychonauts"))
+    }
+
+    @Test fun cachedStoreUrlLookupUsesSameSlugTieBreakAsResolver() {
+        val catalog = shelfCatalog(
+            product("hollow-knight-deluxe", "Hollow Knight"),
+            product("hollow-knight", "Hollow Knight"),
+        )
+        val lookup = HumbleStore.cachedStoreUrlLookup(app, catalog)
+        assertEquals("https://www.humblebundle.com/store/hollow-knight", lookup("Hollow Knight"))
     }
 
     @Test fun resolveStoreUrlUsesCachedShelvesWithoutSearching() {

@@ -51,11 +51,13 @@ internal object HumbleStore {
 
     internal fun productUrl(rawUrl: String?, slug: String): String {
         val raw = rawUrl?.trim().orEmpty()
-        return when {
-            raw.isEmpty() -> "${HumbleApi.STORE}/$slug"
-            raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
-            else -> "${HumbleApi.SITE}/${raw.trimStart('/')}"
+        if (raw.isEmpty()) return "${HumbleApi.STORE}/$slug"
+        val candidate = if (raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true)) {
+            raw
+        } else {
+            "${HumbleApi.SITE}/${raw.trimStart('/')}"
         }
+        return canonicalStoreUrl(candidate) ?: "${HumbleApi.STORE}/$slug"
     }
 
     internal fun canonicalStoreUrl(raw: String?): String? {
@@ -90,13 +92,18 @@ internal object HumbleStore {
             ?: matches.first().second
     }
 
-    internal fun cachedStoreUrlLookup(context: Context): (String) -> String? {
-        val byTitle = LinkedHashMap<String, String>()
-        for (card in front(context).everything()) {
+    internal fun cachedStoreUrlLookup(context: Context): (String) -> String? =
+        cachedStoreUrlLookup(context, front(context))
+
+    internal fun cachedStoreUrlLookup(context: Context, catalog: StoreFront): (String) -> String? {
+        val grouped = LinkedHashMap<String, MutableList<CatalogItem>>()
+        for (card in catalog.everything()) {
             val key = StoreFront.titleKey(card.title)
-            val url = canonicalStoreUrl(card.storeUrl)
-            if (key.isNotEmpty() && url != null) byTitle.putIfAbsent(key, url)
+            if (key.isNotEmpty() && canonicalStoreUrl(card.storeUrl) != null) {
+                grouped.getOrPut(key) { ArrayList() }.add(card)
+            }
         }
+        val byTitle = grouped.mapValues { (key, candidates) -> matchStoreUrl(candidates, key) }
         val prefs = HumblePrefs.get(context)
         return { title ->
             val key = StoreFront.titleKey(title)

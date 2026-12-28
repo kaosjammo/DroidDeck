@@ -214,4 +214,47 @@ class GameResourcesRowTest {
             if (prev != null) StoresState.register(prev)
         }
     }
+
+    @Test fun humbleStoreUrlResolutionReportsPendingUntilConfirmedMissOrHit() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val started = java.util.concurrent.CountDownLatch(1)
+        val prev = StoresState.backend(Store.HUMBLE)
+        val fakeBackend = object : StoreBackend {
+            override val store = Store.HUMBLE
+            override fun signIn(context: Context) {}
+            override fun signOut(context: Context) {}
+            override fun syncLibrary(context: Context, force: Boolean) {}
+            override fun loadShelves(context: Context, force: Boolean) {}
+            override fun install(context: Context, item: CatalogItem, root: File) {}
+            override fun uninstall(context: Context, game: InstalledStoreGame) {}
+            override fun resolveStoreUrl(context: Context, item: CatalogItem): String? {
+                started.countDown()
+                gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return null
+            }
+        }
+        StoresState.register(fakeBackend)
+        try {
+            val libItem = CatalogItem(
+                Store.HUMBLE, "content-miss", "Unlisted Bundle Game", null, owned = true,
+                storeUrl = "https://www.humblebundle.com/home/library/content/private-guid-2",
+            )
+            var latest: ResolvedStoreUrl? = null
+            compose.setContent {
+                DroidDeckTheme {
+                    latest = rememberStoreUrlResolution(null, Store.HUMBLE, libItem.id, item = libItem, listed = null, installed = null)
+                }
+            }
+            org.junit.Assert.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            compose.waitForIdle()
+            assertEquals(ResolvedStoreUrl(null, pending = true), latest)
+
+            gate.countDown()
+            compose.waitUntil(timeoutMillis = 5_000) { latest?.pending == false }
+            assertEquals(ResolvedStoreUrl(null, pending = false), latest)
+        } finally {
+            gate.countDown()
+            if (prev != null) StoresState.register(prev)
+        }
+    }
 }

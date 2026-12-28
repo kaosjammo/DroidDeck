@@ -212,7 +212,8 @@ internal fun GameDetail(
     // The install dialog and the maintenance menu show the macOS build from this answer.
     if (store == Store.GOG && (item?.accessible == true || installed != null)) rememberMacBuild(id)
     val addonTargets = remember(game?.gameId, game?.gameFiles) { game?.let(WowAddons::targets).orEmpty() }
-    val resolvedStoreUrl = rememberResolvedStoreUrl(game, store, id, item, listed, installed)
+    val storeUrlResolution = rememberStoreUrlResolution(game, store, id, item, listed, installed)
+    val resolvedStoreUrl = storeUrlResolution.url
     val storeLink = storePageLink(game, store, id, item, listed, installed, resolvedStoreUrl)
     val tabs = buildList {
         if (description.isNotBlank() || developer.isNotBlank() || publisher.isNotBlank() || releaseDate.isNotBlank() || scored || (!s.shortcutPicker && ((title.isNotBlank() && title != id) || storeLink != null))) add(GameTab.ABOUT)
@@ -314,7 +315,7 @@ internal fun GameDetail(
                             ShaderPrepProgress(game, Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(LeadGap - ActionGap))
-                        GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST, storeUrl = storeLink?.url) }
+                        GameCapsule(scores) { GameActions(store, id, game, item, installed, s, a, Modifier, compactMenu = stacked, inStore = inStore, part = ActionPart.REST, storeUrl = storeLink?.url, storeUrlPending = storeUrlResolution.pending) }
                     }
                 }
             }
@@ -565,7 +566,7 @@ internal enum class ActionPart { ALL, LEAD, REST }
 internal fun GameActions(
     store: Store?, id: String?, game: Library.SteamGame?, item: CatalogItem?, installed: InstalledStoreGame?,
     s: FrontEndState, a: FrontEndActions, leadOn: Modifier, compactMenu: Boolean = false, inStore: Boolean = false,
-    part: ActionPart = ActionPart.ALL, storeUrl: String? = null,
+    part: ActionPart = ActionPart.ALL, storeUrl: String? = null, storeUrlPending: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val lead = part != ActionPart.REST
@@ -614,7 +615,7 @@ internal fun GameActions(
                     if (store == Store.HUMBLE && installed != null) HumbleVersionButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
                     if (inStore && store == Store.HUMBLE && installed != null) {
                         val itemId = installed.sidecar.extra[com.droiddeck.launcher.stores.humble.HumbleLibrary.ITEM_ID].orEmpty()
-                        SecondaryButton(stringResource(R.string.stores_view_on, Store.HUMBLE.shortLabel)) {
+                        SecondaryButton(stringResource(R.string.stores_view_on, Store.HUMBLE.shortLabel), enabled = !storeUrlPending) {
                             val url = storeUrl ?: item?.storeUrl.orEmpty().ifBlank {
                                 if (itemId.isBlank()) com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY
                                 else "${com.droiddeck.launcher.stores.humble.HumbleApi.LIBRARY}/content/$itemId"

@@ -216,6 +216,45 @@ internal fun gameResources(
     }
 }
 
+internal data class ResolvedStoreUrl(val url: String?, val pending: Boolean)
+
+@Composable
+internal fun rememberStoreUrlResolution(
+    game: Library.SteamGame?,
+    store: Store?,
+    storeId: String?,
+    item: CatalogItem?,
+    listed: CatalogItem?,
+    installed: InstalledStoreGame?,
+): ResolvedStoreUrl {
+    val immediate = remember(game, store, storeId, item, listed, installed) {
+        storePageUrl(game, store, storeId, item, listed, installed)
+    }
+    if (immediate != null) return ResolvedStoreUrl(immediate, pending = false)
+    val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return ResolvedStoreUrl(null, pending = false)
+    val lookupItem = item ?: listed ?: run {
+        val id = (storeId ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
+        if (id.isEmpty()) return ResolvedStoreUrl(null, pending = false)
+        val title = game?.name ?: installed?.sidecar?.title ?: ""
+        CatalogItem(resolvedStore, id, title, null, extra = installed?.sidecar?.extra.orEmpty())
+    }
+    val ctx = LocalContext.current.applicationContext
+    val key = resolvedStore to lookupItem.id
+    val resolved by produceState<Pair<Pair<Store, String>, String?>?>(
+        initialValue = null,
+        keys = arrayOf(key, lookupItem.title, lookupItem.storeUrl, lookupItem.extra["slug"], lookupItem.extra["baseSlug"], lookupItem.extra["productName"]),
+    ) {
+        value = null
+        val url = withContext(Dispatchers.IO) {
+            runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
+                ?.let(::specificStoreUrl)
+        }
+        value = key to url
+    }
+    val current = resolved?.takeIf { it.first == key }
+    return if (current == null) ResolvedStoreUrl(null, pending = true) else ResolvedStoreUrl(current.second, pending = false)
+}
+
 @Composable
 internal fun rememberResolvedStoreUrl(
     game: Library.SteamGame?,
@@ -224,31 +263,7 @@ internal fun rememberResolvedStoreUrl(
     item: CatalogItem?,
     listed: CatalogItem?,
     installed: InstalledStoreGame?,
-): String? {
-    val immediate = remember(game, store, storeId, item, listed, installed) {
-        storePageUrl(game, store, storeId, item, listed, installed)
-    }
-    if (immediate != null) return immediate
-    val resolvedStore = resolveStore(game, store, item, listed, installed) ?: return null
-    val lookupItem = item ?: listed ?: run {
-        val id = (storeId ?: installed?.sidecar?.id ?: game?.storeId)?.trim().orEmpty()
-        if (id.isEmpty()) return null
-        val title = game?.name ?: installed?.sidecar?.title ?: ""
-        CatalogItem(resolvedStore, id, title, null, extra = installed?.sidecar?.extra.orEmpty())
-    }
-    val ctx = LocalContext.current.applicationContext
-    val key = resolvedStore to lookupItem.id
-    val resolved by produceState<Pair<Pair<Store, String>, String>?>(
-        initialValue = null,
-        keys = arrayOf(key, lookupItem.title, lookupItem.storeUrl, lookupItem.extra["slug"], lookupItem.extra["baseSlug"], lookupItem.extra["productName"]),
-    ) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
-                ?.let(::specificStoreUrl)
-        }?.let { key to it }
-    }
-    return resolved?.takeIf { it.first == key }?.second
-}
+): String? = rememberStoreUrlResolution(game, store, storeId, item, listed, installed).url
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
