@@ -204,15 +204,15 @@ object GameFacts {
     }
 
     private fun hltbPost(request: String): String? = synchronized(hltbLock) {
-        val wait = hltbNext - System.currentTimeMillis()
-        if (wait > 0) Thread.sleep(wait)
         var body: String? = null
         for (renew in listOf(false, true)) {
             val token = hltbToken(renew) ?: break
+            val wait = hltbNext - System.currentTimeMillis()
+            if (wait > 0) Thread.sleep(wait)
             body = StoreNet.postJson("$HLTB/api/search/site", request, timeoutMs = TIMEOUT_MS, headers = hltbHeaders + ("x-auth-token" to token))
+            hltbNext = System.currentTimeMillis() + HLTB_SPACING_MS
             if (body != null) break
         }
-        hltbNext = System.currentTimeMillis() + HLTB_SPACING_MS
         body
     }
 

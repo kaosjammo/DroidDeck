@@ -26,7 +26,7 @@ object LibraryStoryTimes {
     internal var peekLookup: (String) -> Lookup<GameFacts.Hltb>? = GameFacts::peekHltb
     internal var cachedLookup: (Context, String) -> Lookup<GameFacts.Hltb>? = GameFacts::cachedHltb
     internal var fetchLookup: (Context, String) -> GameFacts.Hltb? = GameFacts::hltb
-    internal var backoffWait: (Long) -> Unit = ::waitOutageBackoff
+    internal var backoffWait: (Long, Int) -> Unit = ::waitOutageBackoff
 
     private val worker = Executors.newSingleThreadExecutor(DownloadQueue.workerFactory("hltb"))
     private val lock = Any()
@@ -127,11 +127,10 @@ object LibraryStoryTimes {
         }
     }
 
-    private fun waitOutageBackoff(delayMs: Long) {
+    private fun waitOutageBackoff(delayMs: Long, round: Int) {
         if (delayMs <= 0L) return
         val deadline = System.currentTimeMillis() + delayMs
         synchronized(lock) {
-            val round = generation
             while (demanded.isNotEmpty() && generation == round) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0L) break
@@ -222,10 +221,25 @@ object LibraryStoryTimes {
                 }
                 var consecutiveFailures = 0
                 var outageBackoffMs = 0L
+                var pendingBackoffMs = 0L
                 var aborted = false
                 for (w in ordered) {
                     val active = synchronized(lock) { demanded[w.key]?.title == w.title }
                     if (!active) continue
+                    if (pendingBackoffMs > 0L) {
+                        val waitMs = pendingBackoffMs
+                        pendingBackoffMs = 0L
+                        backoffWait(waitMs, roundGen)
+                        val state = synchronized(lock) {
+                            when {
+                                generation != roundGen -> -1
+                                demanded[w.key]?.title == w.title -> 1
+                                else -> 0
+                            }
+                        }
+                        if (state < 0) break
+                        if (state == 0) continue
+                    }
                     val hltb = runCatching { fetchLookup(context, w.title) }
                         .onFailure { Log.w(TAG, "story time lookup failed", it) }
                         .getOrNull()
@@ -234,12 +248,12 @@ object LibraryStoryTimes {
                         cachedLookup(context, w.title) == Lookup.None -> 0
                         else -> null
                     }
-                    var waitMs = 0L
                     synchronized(lock) {
                         checkedInRound.add(w.key)
                         if (resolved != null) {
                             consecutiveFailures = 0
                             outageBackoffMs = 0L
+                            pendingBackoffMs = 0L
                             failed.remove(w.key)
                             if (demanded[w.key]?.title == w.title) {
                                 val entry = Published(w.title, resolved)
@@ -253,7 +267,7 @@ object LibraryStoryTimes {
                             consecutiveFailures++
                             if (consecutiveFailures < MAX_CONSECUTIVE_FAILURES) {
                                 outageBackoffMs = (outageBackoffMs * 2).coerceIn(OUTAGE_BACKOFF_INITIAL_MS, OUTAGE_BACKOFF_MAX_MS)
-                                waitMs = outageBackoffMs
+                                pendingBackoffMs = outageBackoffMs
                             }
                         }
                     }
@@ -265,7 +279,6 @@ object LibraryStoryTimes {
                         aborted = true
                         break
                     }
-                    if (waitMs > 0L) backoffWait(waitMs)
                 }
                 publish(found)
                 synchronized(lock) {

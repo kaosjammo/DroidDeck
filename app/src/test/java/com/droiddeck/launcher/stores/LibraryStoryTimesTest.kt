@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -29,7 +30,7 @@ class LibraryStoryTimesTest {
 
     @Before fun reset() {
         LibraryStoryTimes.resetForTest()
-        LibraryStoryTimes.backoffWait = {}
+        LibraryStoryTimes.backoffWait = { _, _ -> }
         File(context.filesDir, "game-facts/hltb").deleteRecursively()
     }
 
@@ -310,7 +311,7 @@ class LibraryStoryTimesTest {
         val memory = ConcurrentHashMap<String, Lookup<GameFacts.Hltb>>()
         LibraryStoryTimes.peekLookup = { title -> memory[title] }
         LibraryStoryTimes.cachedLookup = { _, title -> memory[title] }
-        LibraryStoryTimes.backoffWait = { ms -> waits += ms }
+        LibraryStoryTimes.backoffWait = { ms, _ -> waits += ms }
         LibraryStoryTimes.fetchLookup = { _, title ->
             if (title == "Recover") {
                 GameFacts.Hltb(7_200, 0, 0, "https://howlongtobeat.com/game/90").also { memory[title] = Lookup.Found(it) }
@@ -333,10 +334,64 @@ class LibraryStoryTimesTest {
     }
 
     @Test
+    fun singleTerminalFailureDoesNotWaitForBackoff() {
+        val waits = CopyOnWriteArrayList<Long>()
+        LibraryStoryTimes.peekLookup = { null }
+        LibraryStoryTimes.cachedLookup = { _, _ -> null }
+        LibraryStoryTimes.fetchLookup = { _, _ -> null }
+        LibraryStoryTimes.backoffWait = { ms, _ -> waits += ms }
+
+        awaitSettled(LibraryStoryTimes.request(context, listOf(LibraryStoryTimes.Want("app:88", "Only One"))))
+        assertEquals(emptyList<Long>(), waits)
+    }
+
+    @Test
+    fun demandReplacedDuringFailedLookupSkipsBackoff() {
+        LibraryStoryTimes.resetForTest()
+        val inFirstFetch = CountDownLatch(1)
+        val allowFirstFinish = CountDownLatch(1)
+        val disk = ConcurrentHashMap<String, Lookup<GameFacts.Hltb>>()
+        disk["Cached Replacement"] = Lookup.Found(GameFacts.Hltb(14_400, 0, 0, "https://howlongtobeat.com/game/89"))
+        LibraryStoryTimes.peekLookup = { null }
+        LibraryStoryTimes.cachedLookup = { _, title -> disk[title] }
+        LibraryStoryTimes.fetchLookup = { _, title ->
+            if (title == "Slow Fail") {
+                inFirstFetch.countDown()
+                assertTrue(allowFirstFinish.await(5, TimeUnit.SECONDS))
+            }
+            null
+        }
+
+        LibraryStoryTimes.request(
+            context,
+            listOf(
+                LibraryStoryTimes.Want("app:89a", "Slow Fail"),
+                LibraryStoryTimes.Want("app:89b", "Queued Second"),
+            ),
+        )
+        assertTrue(inFirstFetch.await(5, TimeUnit.SECONDS))
+
+        val replacement = LibraryStoryTimes.request(
+            context,
+            listOf(
+                LibraryStoryTimes.Want("app:89b", "Queued Second"),
+                LibraryStoryTimes.Want("app:89c", "Cached Replacement"),
+            ),
+        )
+        val startedAt = System.nanoTime()
+        allowFirstFinish.countDown()
+        awaitSettled(replacement)
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+        assertTrue("Expected replacement demand to skip backoff, took ${elapsedMs}ms", elapsedMs < 2_000L)
+        assertEquals(14_400, LibraryStoryTimes.mainStory["app:89c"])
+    }
+
+    @Test
     fun releaseInterruptsOutageBackoffPromptly() {
         LibraryStoryTimes.resetForTest()
         val realWait = LibraryStoryTimes.backoffWait
         val enteredBackoff = CountDownLatch(1)
+        val waiter = AtomicReference<Thread>()
         val attempted = CopyOnWriteArrayList<String>()
         LibraryStoryTimes.peekLookup = { null }
         LibraryStoryTimes.cachedLookup = { _, _ -> null }
@@ -344,9 +399,10 @@ class LibraryStoryTimesTest {
             attempted += title
             null
         }
-        LibraryStoryTimes.backoffWait = { ms ->
+        LibraryStoryTimes.backoffWait = { ms, round ->
+            waiter.set(Thread.currentThread())
             enteredBackoff.countDown()
-            realWait(ms)
+            realWait(ms, round)
         }
 
         val token = LibraryStoryTimes.request(
@@ -357,6 +413,11 @@ class LibraryStoryTimesTest {
             ),
         )
         assertTrue(enteredBackoff.await(5, TimeUnit.SECONDS))
+        val parkDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (waiter.get()?.state != Thread.State.TIMED_WAITING && System.nanoTime() < parkDeadline) {
+            Thread.sleep(5)
+        }
+        assertEquals(Thread.State.TIMED_WAITING, waiter.get()?.state)
         val releasedAt = System.nanoTime()
         LibraryStoryTimes.release(token)
         awaitSettled(token)
