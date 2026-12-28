@@ -4525,6 +4525,8 @@
     <string name="drawer_resize">Redimensionar o menu</string>
     <string name="setup_agent_commands_hint">Permitir controlar as sessões, a entrada e os logs do DroidDeck pela linha de comando.</string>
     <string name="setup_launcher_fullscreen">Tela cheia do inicializador</string>
+    <string name="setup_fixed_launcher_layout">Manter o layout fixo em tela cheia</string>
+    <string name="setup_fixed_launcher_layout_hint">As barras de status e de navegação do Android cobrem temporariamente o inicializador sem deslocá-lo.</string>
     <string name="setup_session_fullscreen">Tela cheia da sessão</string>
     <string name="setup_fullscreen_landscape_only">Somente paisagem</string>
     <string name="setup_controller_haptics">Vibração do controle</string>

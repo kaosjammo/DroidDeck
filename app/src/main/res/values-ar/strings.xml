@@ -4639,6 +4639,8 @@
     <string name="drawer_resize">تغيير حجم القائمة</string>
     <string name="setup_agent_commands_hint">السماح بالتحكم في جلسات DroidDeck والإدخال والسجلات من سطر الأوامر.</string>
     <string name="setup_launcher_fullscreen">ملء الشاشة للمشغّل</string>
+    <string name="setup_fixed_launcher_layout">تثبيت التخطيط في وضع ملء الشاشة</string>
+    <string name="setup_fixed_launcher_layout_hint">يغطي شريطا الحالة والتنقل في Android واجهة المشغّل مؤقتًا بدلاً من تحريكها.</string>
     <string name="setup_session_fullscreen">ملء الشاشة للجلسة</string>
     <string name="setup_fullscreen_landscape_only">أفقي فقط</string>
     <string name="setup_controller_haptics">اهتزازات وحدة التحكم</string>

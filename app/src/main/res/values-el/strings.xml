@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Αλλαγή μεγέθους του μενού</string>
     <string name="setup_agent_commands_hint">Επιτρέπει τον έλεγχο των συνεδριών, της εισόδου και των αρχείων καταγραφής του DroidDeck από τη γραμμή εντολών.</string>
     <string name="setup_launcher_fullscreen">Εκκινητής σε πλήρη οθόνη</string>
+    <string name="setup_fixed_launcher_layout">Σταθερή διάταξη σε πλήρη οθόνη</string>
+    <string name="setup_fixed_launcher_layout_hint">Οι γραμμές κατάστασης και πλοήγησης του Android καλύπτουν προσωρινά την εφαρμογή εκκίνησης αντί να τη μετακινούν.</string>
     <string name="setup_session_fullscreen">Πλήρης οθόνη συνεδρίας</string>
     <string name="setup_fullscreen_landscape_only">Μόνο σε οριζόντιο προσανατολισμό</string>
     <string name="setup_controller_haptics">Ταρακουνήματα χειριστηρίου</string>

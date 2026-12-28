@@ -156,6 +156,12 @@ object SessionPrefs {
         prefs(context).edit().putString("launcherFullscreenMode", mode.name).apply()
     }
 
+    fun fixedLauncherLayout(context: Context): Boolean = prefs(context).getBoolean("fixedLauncherLayout", false)
+
+    fun setFixedLauncherLayout(context: Context, fixed: Boolean) {
+        prefs(context).edit().putBoolean("fixedLauncherLayout", fixed).apply()
+    }
+
     fun sessionFullscreenMode(context: Context): FullscreenMode =
         FullscreenMode.fromStored(prefs(context).getString("sessionFullscreenMode", null)) ?: FullscreenMode.ALWAYS
 

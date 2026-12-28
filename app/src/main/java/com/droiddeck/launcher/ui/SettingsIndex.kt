@@ -159,6 +159,7 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_orientation, "rotate", "portrait"),
         s(SettingsSection.LAUNCHER, R.string.setup_session_orientation, "rotate", "portrait"),
         s(SettingsSection.LAUNCHER, R.string.setup_launcher_fullscreen, "status bar", "navigation bar", "portrait"),
+        s(SettingsSection.LAUNCHER, R.string.setup_fixed_launcher_layout, "system bars", "status bar", "navigation bar", "overlay", "tabs"),
         s(SettingsSection.LAUNCHER, R.string.setup_session_fullscreen, "status bar", "navigation bar", "portrait"),
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),

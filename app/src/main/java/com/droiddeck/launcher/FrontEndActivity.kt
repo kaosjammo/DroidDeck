@@ -232,6 +232,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var launcherOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
     private var homePage by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM)
     private var launcherFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
+    private var fixedLauncherLayout by mutableStateOf(false)
     private var sessionFullscreenMode by mutableStateOf(FullscreenMode.ALWAYS)
     private var launcherFrost by mutableStateOf(false)
     private var frostWallpaper by mutableStateOf(true)
@@ -1577,6 +1578,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         orientation = SessionPrefs.orientation(this)
         launcherOrientation = com.droiddeck.launcher.core.AppUiPrefs.orientation(this)
         requestedOrientation = launcherOrientation
+        fixedLauncherLayout = SessionPrefs.fixedLauncherLayout(this)
         launcherFullscreenMode = SessionPrefs.launcherFullscreenMode(this)
         sessionFullscreenMode = SessionPrefs.sessionFullscreenMode(this)
         applyLauncherFullscreen()
@@ -1710,6 +1712,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         launcherOrientation = launcherOrientation,
                         homePage = homePage,
                         launcherFullscreenMode = launcherFullscreenMode,
+                        fixedLauncherLayout = fixedLauncherLayout,
                         sessionFullscreenMode = sessionFullscreenMode,
                         launcherFrost = launcherFrost,
                         frostWallpaper = frostWallpaper,
@@ -2042,6 +2045,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onLauncherFullscreenMode = { mode ->
                             SessionPrefs.setLauncherFullscreenMode(this, mode)
                             launcherFullscreenMode = mode
+                            applyLauncherFullscreen()
+                        },
+                        onFixedLauncherLayout = { fixed ->
+                            SessionPrefs.setFixedLauncherLayout(this, fixed)
+                            fixedLauncherLayout = fixed
                             applyLauncherFullscreen()
                         },
                         onSessionFullscreenMode = { mode ->
@@ -2448,12 +2456,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun applyLauncherFullscreen(config: android.content.res.Configuration = resources.configuration) {
         val launcherFullscreen = launcherFullscreenMode.hidesSystemBars(config.orientation)
         ui.removeCallbacks(rehideSystemBars)
-        // Sticky immersive draws swiped-in bars over the bottom tabs without reporting insets (#3963).
-        // Plain immersive reports them, and without LAYOUT_STABLE the insets read zero while hidden.
+        if (fixedLauncherLayout || !launcherFullscreen) systemBarsShown = false
+        // Plain immersive reports swiped-in bars so the tabs can move clear of them (#3963).
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (launcherFullscreen) {
-            (View.SYSTEM_UI_FLAG_IMMERSIVE
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+            val immersive = if (fixedLauncherLayout) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else View.SYSTEM_UI_FLAG_IMMERSIVE
+            (immersive or View.SYSTEM_UI_FLAG_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
@@ -2490,7 +2500,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun watchSystemBars() {
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
-            val shown = visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0 &&
+            val shown = !fixedLauncherLayout && visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0 &&
                 launcherFullscreenMode.hidesSystemBars(resources.configuration.orientation)
             if (shown && !systemBarsShown) {
                 com.droiddeck.launcher.ui.Steps.fold()

@@ -4563,6 +4563,8 @@
     <string name="drawer_resize">Změnit velikost nabídky</string>
     <string name="setup_agent_commands_hint">Povolí ovládání relací, vstupu a protokolů DroidDecku z příkazové řádky.</string>
     <string name="setup_launcher_fullscreen">Launcher na celou obrazovku</string>
+    <string name="setup_fixed_launcher_layout">Pevné rozložení na celé obrazovce</string>
+    <string name="setup_fixed_launcher_layout_hint">Stavový a navigační panel Androidu dočasně překryjí spouštěč, místo aby ho posunuly.</string>
     <string name="setup_session_fullscreen">Celá obrazovka relace</string>
     <string name="setup_fullscreen_landscape_only">Jen na šířku</string>
     <string name="setup_controller_haptics">Haptika ovladače</string>

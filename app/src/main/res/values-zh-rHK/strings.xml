@@ -4461,6 +4461,8 @@
     <string name="drawer_resize">調整選單大小</string>
     <string name="setup_agent_commands_hint">允許透過指令列控制 DroidDeck 的工作階段、輸入和記錄。</string>
     <string name="setup_launcher_fullscreen">啟動器全螢幕</string>
+    <string name="setup_fixed_launcher_layout">全螢幕時固定版面</string>
+    <string name="setup_fixed_launcher_layout_hint">Android 狀態列和導覽列會暫時覆蓋啟動器，啟動器的位置維持不變。</string>
     <string name="setup_session_fullscreen">工作階段全螢幕</string>
     <string name="setup_fullscreen_landscape_only">僅橫向</string>
     <string name="setup_controller_haptics">控制器震動</string>

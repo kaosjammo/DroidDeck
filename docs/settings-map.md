@@ -65,6 +65,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Launcher orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Session orientation | Settings › Launcher (`droiddeck://settings/launcher`) | rotate, portrait |
 | Launcher fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
+| Keep layout fixed in fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | system bars, status bar, navigation bar, overlay, tabs |
 | Session fullscreen | Settings › Launcher (`droiddeck://settings/launcher`) | status bar, navigation bar, portrait |
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |

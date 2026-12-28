@@ -4459,6 +4459,8 @@
     <string name="drawer_resize">Ubah saiz menu</string>
     <string name="setup_agent_commands_hint">Benarkan kawalan baris arahan ke atas sesi, input dan log DroidDeck.</string>
     <string name="setup_launcher_fullscreen">Pelancar skrin penuh</string>
+    <string name="setup_fixed_launcher_layout">Kekalkan susun atur dalam skrin penuh</string>
+    <string name="setup_fixed_launcher_layout_hint">Bar status dan navigasi Android menutupi pelancar buat sementara waktu tanpa mengalihkannya.</string>
     <string name="setup_session_fullscreen">Sesi skrin penuh</string>
     <string name="setup_fullscreen_landscape_only">Landskap sahaja</string>
     <string name="setup_controller_haptics">Getaran pengawal</string>

@@ -33,6 +33,7 @@ class SettingsResetTest {
 
     @Test fun settingsGoBackToTheirDefaults() {
         SessionPrefs.setTheme(app, "ocean")
+        SessionPrefs.setFixedLauncherLayout(app, true)
         SessionPrefs.setBackDoubleTapMs(app, 100)
         SessionPrefs.setDiskSpill(app, true)
         SessionPrefs.setAdaptiveSuspendDelaySeconds(app, 300)
@@ -69,6 +70,7 @@ class SettingsResetTest {
         assertTrue(prefs("storage-cleanup").getBoolean("keepGameFiles", false))
 
         assertEquals("graphite", SessionPrefs.theme(app))
+        assertFalse(SessionPrefs.fixedLauncherLayout(app))
         assertEquals(500, SessionPrefs.backDoubleTapMs(app))
         assertFalse(SessionPrefs.diskSpill(app))
         assertEquals(0, SessionPrefs.adaptiveSuspendDelaySeconds(app))

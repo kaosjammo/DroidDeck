@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Muuta valikon kokoa</string>
     <string name="setup_agent_commands_hint">Salli DroidDeckin istuntojen, syötteen ja lokien hallinta komentoriviltä.</string>
     <string name="setup_launcher_fullscreen">Käynnistysvalikon koko näyttö</string>
+    <string name="setup_fixed_launcher_layout">Kiinteä asettelu koko näytön tilassa</string>
+    <string name="setup_fixed_launcher_layout_hint">Androidin tila- ja navigointipalkit peittävät käynnistimen tilapäisesti siirtämättä sitä.</string>
     <string name="setup_session_fullscreen">Istunnon koko näyttö</string>
     <string name="setup_fullscreen_landscape_only">Vain vaakasuunta</string>
     <string name="setup_controller_haptics">Ohjaimen värinä</string>

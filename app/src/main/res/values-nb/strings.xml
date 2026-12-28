@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Endre størrelsen på menyen</string>
     <string name="setup_agent_commands_hint">Tillat kommandolinjestyring av DroidDecks sesjoner, inndata og logger.</string>
     <string name="setup_launcher_fullscreen">Fullskjerm for startprogrammet</string>
+    <string name="setup_fixed_launcher_layout">Fast oppsett i fullskjerm</string>
+    <string name="setup_fixed_launcher_layout_hint">Status- og navigasjonslinjene i Android dekker startprogrammet midlertidig i stedet for å flytte det.</string>
     <string name="setup_session_fullscreen">Fullskjerm for sesjonen</string>
     <string name="setup_fullscreen_landscape_only">Bare liggende</string>
     <string name="setup_controller_haptics">Kontrollervibrasjon</string>

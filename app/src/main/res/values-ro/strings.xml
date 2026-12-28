@@ -4525,6 +4525,8 @@
     <string name="drawer_resize">Redimensionează meniul</string>
     <string name="setup_agent_commands_hint">Permite controlul sesiunilor, comenzilor și jurnalelor DroidDeck din linia de comandă.</string>
     <string name="setup_launcher_fullscreen">Launcher pe ecran complet</string>
+    <string name="setup_fixed_launcher_layout">Aspect fix pe tot ecranul</string>
+    <string name="setup_fixed_launcher_layout_hint">Barele de stare și de navigare Android acoperă temporar lansatorul în loc să îl deplaseze.</string>
     <string name="setup_session_fullscreen">Sesiune pe ecran complet</string>
     <string name="setup_fullscreen_landscape_only">Doar peisaj</string>
     <string name="setup_controller_haptics">Haptica controllerului</string>

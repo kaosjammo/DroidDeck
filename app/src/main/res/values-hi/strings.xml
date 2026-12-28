@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">मेनू का साइज़ बदलें</string>
     <string name="setup_agent_commands_hint">DroidDeck के सेशन, इनपुट और लॉग का कमांड-लाइन कंट्रोल इजाज़त दें।</string>
     <string name="setup_launcher_fullscreen">लॉन्चर फ़ुलस्क्रीन</string>
+    <string name="setup_fixed_launcher_layout">फ़ुल स्क्रीन में लेआउट स्थिर रखें</string>
+    <string name="setup_fixed_launcher_layout_hint">Android के स्टेटस और नेविगेशन बार लॉन्चर को खिसकाने के बजाय कुछ देर के लिए उसके ऊपर दिखते हैं।</string>
     <string name="setup_session_fullscreen">सेशन फ़ुलस्क्रीन</string>
     <string name="setup_fullscreen_landscape_only">सिर्फ़ लैंडस्केप</string>
     <string name="setup_controller_haptics">कंट्रोलर हैप्टिक्स</string>

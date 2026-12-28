@@ -4461,6 +4461,8 @@
     <string name="drawer_resize">调整菜单大小</string>
     <string name="setup_agent_commands_hint">允许通过命令行控制 DroidDeck 的会话、输入和日志。</string>
     <string name="setup_launcher_fullscreen">启动器全屏</string>
+    <string name="setup_fixed_launcher_layout">全屏时固定布局</string>
+    <string name="setup_fixed_launcher_layout_hint">Android 状态栏和导航栏会暂时覆盖启动器，启动器的位置保持不变。</string>
     <string name="setup_session_fullscreen">会话全屏</string>
     <string name="setup_fullscreen_landscape_only">仅横屏</string>
     <string name="setup_controller_haptics">手柄振动</string>

@@ -1236,6 +1236,8 @@
     <string name="setup_orientation_reverse">Reverse landscape</string>
     <string name="setup_fullscreen">Fullscreen</string>
     <string name="setup_launcher_fullscreen">Launcher fullscreen</string>
+    <string name="setup_fixed_launcher_layout">Keep layout fixed in fullscreen</string>
+    <string name="setup_fixed_launcher_layout_hint">Android’s status and navigation bars temporarily cover the launcher instead of moving it.</string>
     <string name="setup_session_fullscreen">Session fullscreen</string>
     <string name="setup_fullscreen_landscape_only">Landscape only</string>
     <string name="setup_fullscreen_on">Hides the Android status and navigation bars</string>

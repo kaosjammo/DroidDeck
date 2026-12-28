@@ -4524,6 +4524,8 @@
     <string name="drawer_resize">Ridimensiona il menu</string>
     <string name="setup_agent_commands_hint">Consente il controllo da riga di comando di sessioni, input e log di DroidDeck.</string>
     <string name="setup_launcher_fullscreen">Launcher a schermo intero</string>
+    <string name="setup_fixed_launcher_layout">Mantieni il layout fisso a schermo intero</string>
+    <string name="setup_fixed_launcher_layout_hint">Le barre di stato e di navigazione di Android coprono temporaneamente il launcher senza spostarlo.</string>
     <string name="setup_session_fullscreen">Sessione a schermo intero</string>
     <string name="setup_fullscreen_landscape_only">Solo orizzontale</string>
     <string name="setup_controller_haptics">Vibrazione del controller</string>

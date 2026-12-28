@@ -186,6 +186,7 @@ class FrontEndState(
     val launcherOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER,
     val homePage: String = com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM,
     val launcherFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val fixedLauncherLayout: Boolean = false,
     val sessionFullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
     val launcherFrost: Boolean = false,
     val frostWallpaper: Boolean = true,
@@ -302,6 +303,7 @@ class FrontEndActions(
     val onLauncherOrientation: (Int) -> Unit = {},
     val onHomePage: (String) -> Unit = {},
     val onLauncherFullscreenMode: (FullscreenMode) -> Unit = {},
+    val onFixedLauncherLayout: (Boolean) -> Unit = {},
     val onSessionFullscreenMode: (FullscreenMode) -> Unit = {},
     val onLauncherFrost: (Boolean) -> Unit = {},
     val onFrostWallpaper: (Boolean) -> Unit = {},
@@ -843,7 +845,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     val launcherFullscreen = s.launcherFullscreenMode.hidesSystemBars(
         androidx.compose.ui.platform.LocalConfiguration.current.orientation,
     )
-    val insets = if (launcherFullscreen) WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.systemBars
+    val insets = when {
+        !launcherFullscreen -> WindowInsets.systemBars
+        s.fixedLauncherLayout -> WindowInsets.displayCutout
+        else -> WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    }
     // Bars a swipe brings in for a few seconds must not flip the tabs between the bottom and the side.
     val passingBars = (if (launcherFullscreen) insets.exclude(WindowInsets.displayCutout) else WindowInsets(0)).asPaddingValues()
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current

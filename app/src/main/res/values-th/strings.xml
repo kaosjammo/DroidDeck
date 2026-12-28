@@ -4459,6 +4459,8 @@
     <string name="drawer_resize">ปรับขนาดเมนู</string>
     <string name="setup_agent_commands_hint">อนุญาตให้ควบคุมเซสชัน อินพุต และบันทึกของ DroidDeck ผ่านบรรทัดคำสั่ง</string>
     <string name="setup_launcher_fullscreen">ตัวเรียกใช้เต็มหน้าจอ</string>
+    <string name="setup_fixed_launcher_layout">ตรึงเค้าโครงในโหมดเต็มหน้าจอ</string>
+    <string name="setup_fixed_launcher_layout_hint">แถบสถานะและแถบนำทางของ Android จะแสดงทับตัวเรียกใช้งานชั่วคราวโดยไม่เลื่อนเนื้อหา</string>
     <string name="setup_session_fullscreen">เซสชันเต็มหน้าจอ</string>
     <string name="setup_fullscreen_landscape_only">แนวนอนเท่านั้น</string>
     <string name="setup_controller_haptics">การสั่นของคอนโทรลเลอร์</string>

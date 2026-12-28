@@ -4563,6 +4563,8 @@
     <string name="drawer_resize">Zmień rozmiar menu</string>
     <string name="setup_agent_commands_hint">Zezwól na sterowanie sesjami, wejściem i dziennikami DroidDeck z wiersza poleceń.</string>
     <string name="setup_launcher_fullscreen">Launcher na pełnym ekranie</string>
+    <string name="setup_fixed_launcher_layout">Stały układ w trybie pełnoekranowym</string>
+    <string name="setup_fixed_launcher_layout_hint">Paski stanu i nawigacji Androida tymczasowo zasłaniają program uruchamiający, zamiast go przesuwać.</string>
     <string name="setup_session_fullscreen">Sesja na pełnym ekranie</string>
     <string name="setup_fullscreen_landscape_only">Tylko poziomo</string>
     <string name="setup_controller_haptics">Wibracje kontrolera</string>

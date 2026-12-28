@@ -4459,6 +4459,8 @@
     <string name="drawer_resize">メニューの大きさを変更</string>
     <string name="setup_agent_commands_hint">コマンドラインから DroidDeck のセッション、入力、ログを操作できるようにします。</string>
     <string name="setup_launcher_fullscreen">ランチャーを全画面</string>
+    <string name="setup_fixed_launcher_layout">全画面表示でレイアウトを固定</string>
+    <string name="setup_fixed_launcher_layout_hint">Android のステータスバーとナビゲーションバーが一時的にランチャーに重なり、ランチャーの位置は変わりません。</string>
     <string name="setup_session_fullscreen">セッションを全画面</string>
     <string name="setup_fullscreen_landscape_only">横向きのみ</string>
     <string name="setup_controller_haptics">コントローラーの振動</string>

@@ -4564,6 +4564,8 @@
     <string name="drawer_resize">Изменить размер меню</string>
     <string name="setup_agent_commands_hint">Разрешить управление сессиями, вводом и журналами DroidDeck из командной строки.</string>
     <string name="setup_launcher_fullscreen">Полноэкранный режим лаунчера</string>
+    <string name="setup_fixed_launcher_layout">Фиксировать интерфейс в полноэкранном режиме</string>
+    <string name="setup_fixed_launcher_layout_hint">Строка состояния и панель навигации Android временно перекрывают лаунчер, не сдвигая его.</string>
     <string name="setup_session_fullscreen">Полноэкранный режим сессии</string>
     <string name="setup_fullscreen_landscape_only">Только альбомная ориентация</string>
     <string name="setup_controller_haptics">Вибрация контроллера</string>

@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Formaat van het menu wijzigen</string>
     <string name="setup_agent_commands_hint">Sta opdrachtregelbediening van DroidDeck-sessies, invoer en logs toe.</string>
     <string name="setup_launcher_fullscreen">Launcher op volledig scherm</string>
+    <string name="setup_fixed_launcher_layout">Indeling vastzetten op volledig scherm</string>
+    <string name="setup_fixed_launcher_layout_hint">De status- en navigatiebalk van Android bedekken de launcher tijdelijk zonder deze te verschuiven.</string>
     <string name="setup_session_fullscreen">Sessie op volledig scherm</string>
     <string name="setup_fullscreen_landscape_only">Alleen liggend</string>
     <string name="setup_controller_haptics">Controllerhaptiek</string>

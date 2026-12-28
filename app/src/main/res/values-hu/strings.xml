@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Menü átméretezése</string>
     <string name="setup_agent_commands_hint">DroidDeck-munkamenetek, bemenet és naplók parancssori vezérlésének engedélyezése.</string>
     <string name="setup_launcher_fullscreen">Indító teljes képernyőn</string>
+    <string name="setup_fixed_launcher_layout">Rögzített elrendezés teljes képernyőn</string>
+    <string name="setup_fixed_launcher_layout_hint">Az Android állapot- és navigációs sávja átmenetileg eltakarja az indítót ahelyett, hogy elmozdítaná.</string>
     <string name="setup_session_fullscreen">Munkamenet teljes képernyőn</string>
     <string name="setup_fullscreen_landscape_only">Csak fekvő</string>
     <string name="setup_controller_haptics">Kontroller rezgés</string>

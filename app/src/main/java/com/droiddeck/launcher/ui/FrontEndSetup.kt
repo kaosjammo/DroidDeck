@@ -633,6 +633,11 @@ internal fun SetupPanel(
                                     stringResource(R.string.setup_fullscreen_on),
                                     fullscreenModes, s.launcherFullscreenMode, onPick = a.onLauncherFullscreenMode, sideBySide = true,
                                 )
+                                ToggleRow(
+                                    host, "fixed-launcher-layout", stringResource(R.string.setup_fixed_launcher_layout),
+                                    stringResource(R.string.setup_fixed_launcher_layout_hint), s.fixedLauncherLayout,
+                                    sideBySide = true, onChange = a.onFixedLauncherLayout,
+                                )
                                 s.tpUbwcMode?.let { ubwc ->
                                     ChoiceRow(
                                         host, "tp-ubwc", stringResource(R.string.gpu_ubwc_title), stringResource(R.string.gpu_ubwc_hint),

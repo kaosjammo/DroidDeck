@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Преоразмеряване на менюто</string>
     <string name="setup_agent_commands_hint">Позволява управление на сесиите, входа и дневниците на DroidDeck от командния ред.</string>
     <string name="setup_launcher_fullscreen">Стартер на цял екран</string>
+    <string name="setup_fixed_launcher_layout">Фиксирано оформление на цял екран</string>
+    <string name="setup_fixed_launcher_layout_hint">Лентите за състояние и навигация на Android временно покриват стартовия екран, вместо да го изместват.</string>
     <string name="setup_session_fullscreen">Цял екран на сесията</string>
     <string name="setup_fullscreen_landscape_only">Само хоризонтално</string>
     <string name="setup_controller_haptics">Хаптика на контролера</string>

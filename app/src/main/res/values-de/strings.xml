@@ -4487,6 +4487,8 @@
     <string name="drawer_resize">Menügröße anpassen</string>
     <string name="setup_agent_commands_hint">Steuerung von DroidDeck-Sitzungen, Eingabe und Logs per Befehlszeile erlauben.</string>
     <string name="setup_launcher_fullscreen">Launcher-Vollbild</string>
+    <string name="setup_fixed_launcher_layout">Layout im Vollbild beibehalten</string>
+    <string name="setup_fixed_launcher_layout_hint">Die Status- und Navigationsleisten von Android überdecken den Launcher kurzzeitig, statt ihn zu verschieben.</string>
     <string name="setup_session_fullscreen">Sitzungs-Vollbild</string>
     <string name="setup_fullscreen_landscape_only">Nur Querformat</string>
     <string name="setup_controller_haptics">Controller-Haptik</string>
