@@ -487,7 +487,16 @@ internal fun SetupPanel(
                                 }
                             }
                         }
-                        SettingsGroup(stringResource(R.string.setup_runtime)) { runtimeCheck(false) }
+                        SettingsGroup(stringResource(R.string.setup_runtime)) {
+                            runtimeCheck(true)
+                            ToggleRow(
+                                host, "runtime-auto-download",
+                                stringResource(R.string.setup_runtime_auto_download),
+                                stringResource(R.string.setup_runtime_auto_download_hint),
+                                s.runtimeAutoDownload, sideBySide = true,
+                                onChange = a.onRuntimeAutoDownload,
+                            )
+                        }
                         SteamIntegrationGroup(s.integration, s.integrationFocus, a.onIntegration, a.onIntegrationAppInfo, a.onIntegrationLocation, collapsible = true)
                     }
                     PERFORMANCE_TAB -> {

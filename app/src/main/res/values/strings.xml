@@ -1106,6 +1106,9 @@
     <string name="setup_installed">Installed</string>
     <string name="setup_runtime_update">%1$s · update available</string>
     <string name="setup_runtime_current">%1$s · up to date</string>
+    <string name="setup_runtime_auto_download">Automatic runtime downloads</string>
+    <string name="setup_runtime_auto_download_hint">Download and update the Linux runtime automatically on unmetered Wi-Fi. Turn off to install or update manually.</string>
+    <string name="setup_runtime_catalog_unreachable">Could not reach the runtime catalog. Check your connection and try again.</string>
     <string name="setup_limit">Child-process limit</string>
     <string name="setup_limit_on">On · Android may close Steam. Turning it off takes a minute.</string>
     <string name="setup_limit_unset">Not set · Android may close Steam. Turning it off takes a minute.</string>

@@ -143,8 +143,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private class ReturningFlood(val color: Int, val to: androidx.compose.ui.geometry.Rect?)
     private var ready by mutableStateOf(false)
     private var removalPending by mutableStateOf(false)
+    private var runtimeAutoDownload by mutableStateOf(true)
     private var available by mutableStateOf<LinuxRuntimeInstaller.Release?>(null)
     private var catalogFresh = false
+    private val runtimeCatalog = com.droiddeck.launcher.runtime.RuntimeCatalogController()
     private var componentsQueueBusy by mutableStateOf(false)
     private var busy by mutableStateOf(false)
     private var stage by mutableStateOf("")
@@ -1593,6 +1595,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         frost.show(frostShown())
         controllerHaptics = SessionPrefs.controllerHaptics(this)
         downloadSource = DownloadSource.mode(this)
+        runtimeAutoDownload = SessionPrefs.runtimeAutoDownload(this)
         downloadMirror = DownloadSource.mirror(this)
         downloadPrefix = DownloadSource.custom(this)
         downloadProxy = DownloadSource.proxyHostPort(this)
@@ -1646,6 +1649,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 FrontEndScreen(
                     FrontEndState(
                         installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeChangesBlocked(),
+                        runtimeAutoDownload = runtimeAutoDownload,
                         vkBridge = vkBridge, venus = venus, venusHostVulkan = venusHostVulkan, vkBridgeSafe = vkBridgeSafe, bridgeProtonDxvk = bridgeProtonDxvk, adreno = adrenoGpu,
                         shortcutPicker = shortcutPicker,
                         preparingGames = preparingLaunches.keys,
@@ -1846,6 +1850,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onInstallPackage = { id -> installPackage(id) },
                         onRemovePackage = { id -> removePackage(id) },
                         onRuntime = { onRuntimeButton() },
+                        onRuntimeAutoDownload = { on ->
+                            SessionPrefs.setRuntimeAutoDownload(this, on)
+                            runtimeAutoDownload = on
+                            if (on) {
+                                if (catalogFresh) autoUpdateRuntime(again = true)
+                                else if (!busy) requestCatalog()
+                            } else {
+                                com.droiddeck.launcher.session.Onboarding.cancelRetry(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                            }
+                        },
                         onVkBridge = { on ->
                             SessionPrefs.setVkBridge(this, on); SessionPrefs.setMaliFallbackByAuto(this, ""); vkBridge = on
                             refreshSteamGpuDrawing()
@@ -2372,7 +2386,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         // The automatic start must not replace a start the user already asked for.
         if (switchPoll != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null ||
             queuedLaunch.current(System.currentTimeMillis()) != null) return
-        when (SessionPrefs.startupSession(this)) {
+        val startup = SessionPrefs.startupSession(this)
+        if (startup != SessionPrefs.STARTUP_STEAM && startup != SessionPrefs.STARTUP_DESKTOP) return
+        if (!com.droiddeck.launcher.runtime.RuntimeAutoUpdate.canAutoStartSession(this)) return
+        when (startup) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()
             SessionPrefs.STARTUP_DESKTOP -> startDesktopSession()
         }
@@ -2691,8 +2708,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private val retryStep: (com.droiddeck.launcher.session.Onboarding.Step) -> Unit = { step ->
         when (step) {
-            com.droiddeck.launcher.session.Onboarding.Step.RUNTIME ->
-                if (catalogFresh) autoUpdateRuntime(again = true) else if (!busy) Thread({ checkCatalog() }, "catalog").start()
+            com.droiddeck.launcher.session.Onboarding.Step.RUNTIME -> {
+                if (!com.droiddeck.launcher.runtime.RuntimeAutoUpdate.canAutoDownload(this, installed)) {
+                    if (!SessionPrefs.runtimeAutoDownload(this)) {
+                        com.droiddeck.launcher.session.Onboarding.cancelRetry(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                    }
+                } else if (catalogFresh) autoUpdateRuntime(again = true)
+                else if (!busy) requestCatalog()
+            }
             com.droiddeck.launcher.session.Onboarding.Step.PROTON -> protons.retryOwn()
             com.droiddeck.launcher.session.Onboarding.Step.STEAM -> protons.ensureSteamClient()
         }
@@ -2805,7 +2828,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         decky.deckySupervisor = DeckyManager.supervisorEnabled(this)
         refreshAddedGames()
         if (catalog == null) loadDesktopCatalog()
-        if (!busy) Thread({ checkCatalog() }, "catalog").start()
+        if (!busy) requestCatalog()
     }
 
     override fun onStart() {
@@ -4022,6 +4045,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         vkBridgeSafe = SessionPrefs.vkBridgeSafe(this)
         bridgeProtonDxvk = SessionPrefs.bridgeProtonDxvk(this)
         removalPending = LinuxRuntimeInstaller.hasRemovalPending(this)
+        runtimeAutoDownload = SessionPrefs.runtimeAutoDownload(this)
         ui.post { autoUpdateRuntime() }
         Thread({ com.droiddeck.launcher.session.Onboarding.recheck(this) }, "onboarding-recheck").start()
         frameGenMode = FrameGen.mode(this)
@@ -4161,7 +4185,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return
         }
         if (release == null) {
-            Thread({ checkCatalog() }, "catalog").start()
+            requestCatalog(manualInstall = !ready, manage = ready)
             return
         }
         if (installed == null && !com.droiddeck.launcher.core.DeviceSupport.canDraw(this)) { showNonAdreno = release; return }
@@ -4448,8 +4472,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 ui.post { stage = s; percent = p }
             })
             if (onboarding) {
-                if (ok == false) com.droiddeck.launcher.session.Onboarding.fail(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME, LinuxRuntimeInstaller.removalError() ?: "")
-                else com.droiddeck.launcher.session.Onboarding.finish(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                if (ok == false) {
+                    com.droiddeck.launcher.session.Onboarding.fail(
+                        com.droiddeck.launcher.session.Onboarding.Step.RUNTIME,
+                        LinuxRuntimeInstaller.removalError() ?: "",
+                        again = SessionPrefs.runtimeAutoDownload(this),
+                    )
+                } else {
+                    com.droiddeck.launcher.session.Onboarding.finish(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                }
             }
             com.droiddeck.launcher.session.Onboarding.recheck(this)
             ui.post {
@@ -4474,8 +4505,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (com.droiddeck.launcher.session.SessionSnapshots.any(this)) return
         if (installed != null) com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)
         if (release.version == installed) return
-        if (installed == null && (OfflineMode.enabled(this) || !com.droiddeck.launcher.core.DeviceSupport.canDraw(this) ||
-                !com.droiddeck.launcher.frontend.AutoComponents.online(this) || com.droiddeck.launcher.frontend.AutoComponents.firstRunHeldBack(this))) return
+        if (!com.droiddeck.launcher.runtime.RuntimeAutoUpdate.canAutoDownload(this, installed)) return
         if (com.droiddeck.launcher.runtime.RuntimeAutoUpdate.claim(this, installed, release.version, downloadGapMs = if (again) 0L else com.droiddeck.launcher.runtime.RuntimeAutoUpdate.DOWNLOAD_RETRY_MS)) {
             Log.i(TAG, "runtime: installing ${release.version} over ${installed ?: "nothing"} by itself")
             if (installed == null) protons.prefetchOwn()
@@ -4483,21 +4513,41 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    private fun checkCatalog() {
-        val release = LinuxRuntimeInstaller.fetchRelease()
-        Log.i(TAG, "catalog: " + (release?.version ?: "unreachable"))
-        ui.post {
-            if (isDestroyed) return@post
-            if (release == null) {
-                if (!catalogFresh && !LinuxRuntime.isInstalled(this) && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
-                    com.droiddeck.launcher.runtime.RuntimeAutoUpdate.installsItself(this))
-                    com.droiddeck.launcher.session.Onboarding.cannotStart(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
-                return@post
+    private fun requestCatalog(manualInstall: Boolean = false, manage: Boolean = false) {
+        if (!runtimeCatalog.request(manualInstall = manualInstall, manage = manage)) return
+        Thread({
+            val release = LinuxRuntimeInstaller.fetchRelease()
+            Log.i(TAG, "catalog: " + (release?.version ?: "unreachable"))
+            ui.post {
+                if (isDestroyed) return@post
+                val outcome = runtimeCatalog.onResult(installed, release?.version)
+                if (release != null) {
+                    available = release
+                    catalogFresh = true
+                }
+                when (outcome) {
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.MANUAL_INSTALL -> {
+                        if (release != null && !runtimeChangesBlocked() && !removalPending) {
+                            if (!com.droiddeck.launcher.core.DeviceSupport.canDraw(this)) showNonAdreno = release
+                            else install(release)
+                        }
+                    }
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.OPEN_MANAGE -> {
+                        if (release != null && !runtimeChangesBlocked() && !removalPending) showRuntimeActions = release
+                    }
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.AUTO_UPDATE -> autoUpdateRuntime(again = true)
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.REFRESHED -> Unit
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.MANUAL_FAILED -> {
+                        android.widget.Toast.makeText(this, R.string.setup_runtime_catalog_unreachable, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    com.droiddeck.launcher.runtime.RuntimeCatalogOutcome.AUTO_FAILED -> {
+                        if (!catalogFresh && !LinuxRuntime.isInstalled(this) && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
+                            com.droiddeck.launcher.runtime.RuntimeAutoUpdate.installsItself(this))
+                            com.droiddeck.launcher.session.Onboarding.cannotStart(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
+                    }
+                }
             }
-            available = release
-            catalogFresh = true
-            autoUpdateRuntime(again = true)
-        }
+        }, "catalog").start()
     }
 
     companion object {

@@ -1,7 +1,54 @@
 package com.droiddeck.launcher.runtime
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.annotation.VisibleForTesting
 import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.frontend.AutoComponents
+import com.droiddeck.launcher.session.OfflineMode
+import com.droiddeck.launcher.session.SessionPrefs
+
+internal enum class RuntimeCatalogOutcome {
+    MANUAL_INSTALL,
+    OPEN_MANAGE,
+    AUTO_UPDATE,
+    REFRESHED,
+    MANUAL_FAILED,
+    AUTO_FAILED,
+}
+
+internal class RuntimeCatalogController {
+    private var checking = false
+    private var pendingManualInstall = false
+    private var pendingManage = false
+
+    @Synchronized fun request(manualInstall: Boolean = false, manage: Boolean = false): Boolean {
+        if (manualInstall) pendingManualInstall = true
+        if (manage) pendingManage = true
+        if (checking) return false
+        checking = true
+        return true
+    }
+
+    @Synchronized fun onResult(installed: String?, releaseVersion: String?): RuntimeCatalogOutcome {
+        checking = false
+        val manual = pendingManualInstall
+        val manage = pendingManage
+        pendingManualInstall = false
+        pendingManage = false
+        if (releaseVersion == null) {
+            return if (manual || manage) RuntimeCatalogOutcome.MANUAL_FAILED else RuntimeCatalogOutcome.AUTO_FAILED
+        }
+        if (manual && installed == null) return RuntimeCatalogOutcome.MANUAL_INSTALL
+        if (manage) {
+            return if (installed != null && releaseVersion == installed) RuntimeCatalogOutcome.OPEN_MANAGE
+            else RuntimeCatalogOutcome.REFRESHED
+        }
+        return RuntimeCatalogOutcome.AUTO_UPDATE
+    }
+}
 
 object RuntimeAutoUpdate {
     private const val PREFS = "runtime-auto-update"
@@ -11,6 +58,45 @@ object RuntimeAutoUpdate {
     const val DOWNLOAD_RETRY_MS = 15_000L
 
     private const val SEEDED = "seeded"
+
+    @VisibleForTesting internal var wifiOrEthernet: (Context) -> Boolean = ::hasNonCellularTransport
+
+    fun hasNonCellularTransport(context: Context): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    }
+
+    fun canAutoDownload(
+        installed: String?,
+        autoDownloadEnabled: Boolean,
+        offline: Boolean,
+        online: Boolean,
+        heldBack: Boolean,
+        nonCellular: Boolean,
+        canDraw: Boolean,
+    ): Boolean =
+        autoDownloadEnabled && !offline && online && !heldBack && nonCellular && (installed != null || canDraw)
+
+    fun canAutoDownload(context: Context, installed: String?): Boolean = canAutoDownload(
+        installed = installed,
+        autoDownloadEnabled = SessionPrefs.runtimeAutoDownload(context),
+        offline = OfflineMode.enabled(context),
+        online = AutoComponents.online(context),
+        heldBack = AutoComponents.firstRunHeldBack(context),
+        nonCellular = wifiOrEthernet(context),
+        canDraw = DeviceSupport.canDraw(context),
+    )
+
+    fun canAutoStartSession(runtimeInstalled: Boolean, canAutoDownloadRuntime: Boolean): Boolean =
+        runtimeInstalled || canAutoDownloadRuntime
+
+    fun canAutoStartSession(context: Context): Boolean = canAutoStartSession(
+        runtimeInstalled = LinuxRuntime.isInstalled(context) && LinuxRuntimeInstaller.installedVersion(context) != null,
+        canAutoDownloadRuntime = canAutoDownload(context, installed = null),
+    )
 
     fun due(installed: String?, release: String?, attempts: Int, lastAt: Long = 0L, now: Long = lastAt + RETRY_MS, first: Boolean = false): Boolean =
         (installed != null || first) && !release.isNullOrEmpty() && release != installed && attempts < MAX_ATTEMPTS &&
@@ -51,9 +137,10 @@ object RuntimeAutoUpdate {
         }
     }
 
-    /** False once a runtime was installed, so one the user removed stays away. */
+    /** False once a runtime was installed (so one the user removed stays away) or when automatic downloads are off. */
     fun installsItself(context: Context): Boolean =
-        !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SEEDED, false)
+        SessionPrefs.runtimeAutoDownload(context) &&
+            !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SEEDED, false)
 
     fun seed(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

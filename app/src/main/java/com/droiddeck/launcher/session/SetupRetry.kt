@@ -68,7 +68,13 @@ internal class SetupRetry(
         tries.remove(step)
         dueAt.remove(step)
         asked.remove(step)
-        if (dueAt.isEmpty()) unwatch()
+        if (dueAt.isEmpty()) {
+            holdingBack = false
+            unplan()
+            unwatch()
+        } else {
+            plan()
+        }
     }
 
     @Synchronized fun clear() {

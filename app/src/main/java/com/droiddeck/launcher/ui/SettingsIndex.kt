@@ -79,6 +79,7 @@ internal object SettingsIndex {
 
     val entries: List<SettingsEntry> = listOf(
         s(SettingsSection.OVERVIEW, R.string.setup_runtime, "ubuntu", "linux", "repair", "update"),
+        s(SettingsSection.OVERVIEW, R.string.setup_runtime_auto_download, "ubuntu", "linux", "runtime", "automatic", "download", "update", "updates", "manual", "mobile data", "metered", "wifi"),
         s(SettingsSection.OVERVIEW, R.string.setup_limit, "phantom", "process", "killed", "background"),
         s(SettingsSection.OVERVIEW, R.string.setup_account, "steam", "login", "sign in"),
 

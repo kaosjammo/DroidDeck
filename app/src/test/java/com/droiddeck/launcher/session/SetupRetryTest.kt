@@ -138,6 +138,32 @@ class SetupRetryTest {
         assertFalse(retry.waiting())
     }
 
+    @Test fun droppingLastStepClearsScheduledTaskAndHeldState() {
+        held = true
+        retry.failed(context, Step.RUNTIME)
+        advance(5_000L)
+        assertTrue(retry.waiting())
+        assertTrue(retry.heldBack())
+        assertTrue(task != null)
+
+        retry.drop(Step.RUNTIME)
+
+        assertFalse(retry.waiting())
+        assertFalse(retry.heldBack())
+        assertEquals(null, task)
+        held = false
+        advance(SetupRetry.GIVE_UP_MS)
+        assertTrue(started.isEmpty())
+    }
+
+    @Test fun droppingRuntimeKeepsOtherStepsScheduled() {
+        retry.failed(context, Step.RUNTIME)
+        retry.failed(context, Step.PROTON)
+        retry.drop(Step.RUNTIME)
+        advance(5_000L)
+        assertEquals(listOf(Step.PROTON), started.map { it.first })
+    }
+
     @Test fun aBriefSwitchToMobileDataDoesNotEndSetup() {
         held = true
         retry.failed(context, Step.RUNTIME)

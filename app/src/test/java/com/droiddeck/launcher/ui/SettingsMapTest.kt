@@ -73,4 +73,11 @@ class SettingsMapTest {
         assertEquals("components", entry.tab)
         assertEquals(PROTON_TAB, entry.subtab)
     }
+
+    @Test
+    fun runtimeAutoDownloadSearchResultTargetsOverviewSection() {
+        val entry = SettingsIndex.entries.single { it.title == R.string.setup_runtime_auto_download }
+        assertEquals(SettingsPlace.SETTINGS, entry.place)
+        assertEquals(SettingsSection.OVERVIEW, entry.section)
+    }
 }

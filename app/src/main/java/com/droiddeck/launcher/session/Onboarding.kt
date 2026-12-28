@@ -169,6 +169,14 @@ object Onboarding {
         keepAlive()
     }
 
+    fun cancelRetry(step: Step) {
+        retry.drop(step)
+        failed.value = failed.value - step
+        keepAlive()
+    }
+
+    @androidx.annotation.VisibleForTesting internal fun retryWaiting(): Boolean = retry.waiting()
+
     fun rows(active: Map<Step, Progress>, failed: Map<Step, String>, facts: Facts): List<Row> = Step.entries.map { step ->
         val ready = when (step) { Step.RUNTIME -> facts.runtime; Step.PROTON -> facts.proton; Step.STEAM -> facts.steam }
         val progress = active[step]

@@ -9,6 +9,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Setting | Where | Also matches |
 | --- | --- | --- |
 | Linux runtime | Settings › Overview (`droiddeck://settings/overview`) | ubuntu, linux, repair, update |
+| Automatic runtime downloads | Settings › Overview (`droiddeck://settings/overview`) | ubuntu, linux, runtime, automatic, download, update, updates, manual, mobile data, metered, wifi |
 | Child-process limit | Settings › Overview (`droiddeck://settings/overview`) | phantom, process, killed, background |
 | Steam account | Settings › Overview (`droiddeck://settings/overview`) | steam, login, sign in |
 | Override Steam's core choice | Settings › Performance (`droiddeck://settings/performance`) | steam client cores, cpu |

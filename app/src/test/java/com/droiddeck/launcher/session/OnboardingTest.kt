@@ -70,4 +70,21 @@ class OnboardingTest {
         Onboarding.finish(Step.STEAM)
         assertTrue(Onboarding.active.value[Step.STEAM] == null)
     }
+
+    @Test fun cancelRetryClearsRuntimeFailureAndStopsWaiting() {
+        Onboarding.fail(Step.RUNTIME, "catalog unreachable")
+        Onboarding.cancelRetry(Step.RUNTIME)
+        assertTrue(Onboarding.failed.value[Step.RUNTIME] == null)
+        assertFalse(Onboarding.retryWaiting())
+    }
+
+    @Test fun terminalFailureClearsActiveStepWithoutSchedulingRetry() {
+        Onboarding.report(Step.RUNTIME, "downloading", 40)
+        assertTrue(Onboarding.active.value[Step.RUNTIME] != null)
+        Onboarding.fail(Step.RUNTIME, "network error", again = false)
+        assertTrue(Onboarding.active.value[Step.RUNTIME] == null)
+        assertEquals("network error", Onboarding.failed.value[Step.RUNTIME])
+        assertFalse(Onboarding.retryWaiting())
+        assertFalse(Onboarding.settling())
+    }
 }

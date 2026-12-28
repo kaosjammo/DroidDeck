@@ -990,6 +990,13 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("protonAutoUpdates", enabled).apply()
     }
 
+    fun runtimeAutoDownload(context: Context): Boolean =
+        prefs(context).getBoolean("runtimeAutoDownload", true)
+
+    fun setRuntimeAutoDownload(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean("runtimeAutoDownload", enabled).apply()
+    }
+
     fun componentModeChosen(context: Context, comp: String): Boolean = prefs(context).contains("componentMode.$comp")
 
     @Synchronized fun setComponentMode(context: Context, comp: String, mode: String) {
