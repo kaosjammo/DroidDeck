@@ -81,6 +81,7 @@ class GameTest(unittest.TestCase):
             self.assertIsNone(self.pid(game, non_game), non_game)
 
         self.assertEqual(self.pid(game, ["Z:\\root\\Games\\Game\\bin\\Real.exe"]), "100")
+        self.assertEqual(self.pid(game, ["Z:\\data\\user\\0\\com.droiddeck.launcher\\files\\rootfs\\root\\Games\\Game\\bin\\Real.exe"]), "100")
         self.assertEqual(self.pid(game, ["/root/proton/files/bin/wine64-preloader", "/root/Games/Game/bin/Real.exe"]), "100")
 
         listing, table = processes(["Z:\\root\\Games\\Game\\Helper.exe"])
@@ -91,6 +92,17 @@ class GameTest(unittest.TestCase):
         listing, table = processes()
         with listing, table:
             self.assertFalse(game.lasts(0.2))
+
+    def test_directory_matching_uses_full_path_not_basename(self):
+        script_a = "/root/Games/A/bin/Launch.cmd"
+        game_a = T["Game"](script_a, ["/root/Games/A/Trainer.exe"])
+        self.assertIsNone(self.pid(game_a, ["Z:\\root\\Games\\B\\bin\\Other.exe"]))
+        self.assertIsNone(self.pid(game_a, ["Z:\\root\\Games\\A2\\bin\\Other.exe"]))
+        self.assertEqual(self.pid(game_a, ["Z:\\root\\Games\\A\\bin\\Real.exe"]), "100")
+
+        game_a_rooted = T["Game"]("/root/Games/A/scripts/Launch.cmd", ["/root/Games/A/Trainer.exe"], root="/root/Games/A")
+        self.assertIsNone(self.pid(game_a_rooted, ["Z:\\root\\Games\\B\\bin\\Other.exe"]))
+        self.assertEqual(self.pid(game_a_rooted, ["Z:\\root\\Games\\A\\bin\\Real.exe"]), "100")
 
 
 class MarkTest(unittest.TestCase):
@@ -198,6 +210,41 @@ class MainTest(unittest.TestCase):
 
     def test_none_start_once_the_game_is_gone(self):
         self.assertEqual(self.run_list([{"exe": "/g/A.exe", "app": "1"}], lasts=False), ([], [0]))
+
+    def test_main_uses_install_root_separate_from_dir_and_keeps_prefixes_isolated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = os.path.join(folder, "trainers.json")
+            entries = [{
+                "exe": "/root/Games/A/Trainer.exe",
+                "delay": 0,
+                "app": "1",
+                "dir": "/root/Games/A/scripts",
+                "root": "/root/Games/A",
+            }]
+            Path(listing).write_text(json.dumps(entries))
+            started = []
+            procs = {
+                "100": ["Z:\\root\\Games\\A\\bin\\Real.exe"],
+                "101": ["Z:\\root\\Games\\B\\bin\\Other.exe"],
+            }
+            envs = {
+                "100": {"STEAM_COMPAT_DATA_PATH": "/prefix/A"},
+                "101": {"STEAM_COMPAT_DATA_PATH": "/prefix/B"},
+            }
+            with mock.patch("os.access", return_value=True), mock.patch("time.sleep"), \
+                 mock.patch.multiple("os", listdir=lambda path: list(procs)), \
+                 mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                 mock.patch.dict(G, {
+                     "arguments": lambda pid: procs[pid],
+                     "environment": lambda pid: envs.get(pid, {}),
+                     "POLL": 0.01,
+                     "GONE": 0.01,
+                     "stop": lambda: None,
+                     "running": lambda: [],
+                     "start": lambda entry, prefix, settings: started.append((entry["exe"], entry["dir"], prefix)),
+                 }):
+                self.assertEqual(G["main"]([listing, "/root/Games/A/scripts/Launch.cmd"]), 0)
+            self.assertEqual(started, [("/root/Games/A/Trainer.exe", "/root/Games/A/scripts", "/prefix/A")])
 
 
 if __name__ == "__main__":

@@ -84,4 +84,20 @@ class GameExePickerTest {
         val ranking = GameExePicker.rank(game)
         assertEquals(listOf("MyGame.exe"), ranking.exes.map { it.name })
     }
+
+    @Test fun manyJunkScriptsOrExecutablesDoNotStarveValidCandidates() {
+        val scriptOnly = tmp.newFolder("ManyJunkScriptsOnly")
+        for (i in 0 until 405) {
+            file(scriptOnly, "install_%03d.bat".format(i))
+        }
+        file(scriptOnly, "Play.bat")
+        assertEquals(listOf("Play.bat"), GameExePicker.rank(scriptOnly).exes.map { it.name })
+
+        val exeOnly = tmp.newFolder("ManyJunkExes")
+        for (i in 0 until 405) {
+            file(exeOnly, "install_%03d.exe".format(i))
+        }
+        file(exeOnly, "MyGame.exe")
+        assertEquals(listOf("MyGame.exe"), GameExePicker.rank(exeOnly).exes.map { it.name })
+    }
 }

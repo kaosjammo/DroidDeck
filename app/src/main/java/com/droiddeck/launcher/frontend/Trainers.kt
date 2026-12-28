@@ -16,7 +16,7 @@ object Trainers {
             Trainer(exe, args, delay.coerceIn(0, MAX_DELAY), enabled)
     }
 
-    class Entry(val exe: String, val args: String, val delay: Int, val appId: Long, val dir: String)
+    class Entry(val exe: String, val args: String, val delay: Int, val appId: Long, val dir: String, val root: String = "")
 
     fun load(context: Context, folder: String): List<Trainer> = parse(SessionPrefs.addedGameTrainers(context, folder))
 
@@ -75,13 +75,14 @@ object Trainers {
 
     fun entries(context: Context, game: AddedGames.Game): List<Entry> {
         val appId = game.steamAppId?.toLong()?.takeIf { it > 0 } ?: game.appId
+        val root = AddedGames.guestPath(context, game.folder) ?: ""
         return load(context, game.folder.path).asSequence()
             .filter { it.enabled }
             .mapNotNull { trainer ->
                 val host = File(trainer.exe)
                 if (!host.isFile) return@mapNotNull null
                 val guest = AddedGames.guestPath(context, host) ?: return@mapNotNull null
-                Entry(guest, trainer.args, trainer.delay, appId, game.guestDir)
+                Entry(guest, trainer.args, trainer.delay, appId, game.guestDir, root)
             }
             .toList()
     }
@@ -89,8 +90,12 @@ object Trainers {
     /** The guest's trainer list: what droiddeck-trainers reads, and what the app hands the session. */
     fun json(entries: List<Entry>): String {
         val array = JSONArray()
-        for (entry in entries) array.put(JSONObject().put("exe", entry.exe).put("args", entry.args)
-            .put("delay", entry.delay).put("app", entry.appId).put("dir", entry.dir))
+        for (entry in entries) {
+            val obj = JSONObject().put("exe", entry.exe).put("args", entry.args)
+                .put("delay", entry.delay).put("app", entry.appId).put("dir", entry.dir)
+            if (entry.root.isNotEmpty()) obj.put("root", entry.root)
+            array.put(obj)
+        }
         return array.toString()
     }
 

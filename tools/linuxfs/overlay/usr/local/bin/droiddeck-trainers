@@ -61,6 +61,18 @@ def leaf(path):
     return re.split(r"[\\/]", path)[-1].lower()
 
 
+def directory_key(path):
+    if not path:
+        return None
+    normalized = path.replace("\\", "/")
+    if len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha():
+        normalized = normalized[2:]
+    normalized = os.path.normpath(normalized).strip("/")
+    if not normalized or normalized == ".":
+        return None
+    return "/%s/" % normalized.lower()
+
+
 def program(words):
     """The Windows program a Wine process runs. Wine names the process after it; its loader, just before that,
     has it as an argument. Scripts and Steam's helpers that carry the game's path are not Wine processes."""
@@ -92,21 +104,22 @@ class Game:
     def __init__(self, path, trainers=(), root=None):
         self.name = leaf(path)
         self.script = self.name.endswith((".bat", ".cmd"))
-        self.folders = []
-        parent = os.path.dirname(path).rstrip("/")
-        norm_root = root.rstrip("/") if root else ""
-        candidates = (norm_root,) if norm_root and (parent == norm_root or parent.startswith(norm_root + "/")) else (parent, norm_root)
-        for candidate in candidates:
-            if candidate and candidate.strip("/"):
-                folder = "/%s/" % leaf(candidate)
-                if folder not in self.folders:
-                    self.folders.append(folder)
+        parent_key = directory_key(os.path.dirname(path))
+        root_key = directory_key(root)
+        if root_key and parent_key and (parent_key == root_key or parent_key.startswith(root_key)):
+            self.folders = [root_key]
+        else:
+            self.folders = [k for k in (parent_key, root_key) if k]
         self.folder = self.folders[0] if self.folders else None
         self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
         self.seen = False
 
     def _in_folder(self, path):
         normalized = path.replace("\\", "/").lower()
+        if len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha():
+            normalized = normalized[2:]
+        if not normalized.startswith("/"):
+            normalized = "/" + normalized
         return any(folder in normalized for folder in self.folders)
 
     def pid(self):
@@ -244,7 +257,7 @@ def main(argv):
         say("the Proton runner is missing")
         return 0
     entries = [entry for entry in entries if isinstance(entry, dict)]
-    root = next((str(entry.get("dir", "")) for entry in entries if isinstance(entry.get("dir"), str) and entry.get("dir")), None)
+    root = next((str(entry.get("root", "")) for entry in entries if isinstance(entry.get("root"), str) and entry.get("root")), None)
     game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries], root=root)
     if not game.name or not game.wait(WAIT_SECONDS):
         say("the game did not start; trainers not started")

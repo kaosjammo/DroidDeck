@@ -112,6 +112,23 @@ class TrainersTest {
         assertEquals("/root/Storage/Games/Game/Game.exe", Trainers.gameExe(app, store))
     }
 
+    @Test fun subfolderScriptCarriesInstallRootSeparatelyFromWorkingDir() {
+        val base = added(exe("Games/Game/Game.exe"))
+        val script = exe("Games/Game/scripts/Launch.cmd")
+        val trainer = exe("Games/Game/Trainer.exe")
+        AddedGameEdits.setExe(app, base.folder.path, script)
+        val game = AddedGames.single(app, base.folder.path)!!
+        Trainers.save(app, game.folder.path, Trainers.add(emptyList(), trainer))
+
+        val entry = Trainers.entries(app, game).single()
+        assertEquals("/root/Storage/Games/Game/scripts", entry.dir)
+        assertEquals("/root/Storage/Games/Game", entry.root)
+
+        val serialized = JSONArray(Trainers.json(listOf(entry))).getJSONObject(0)
+        assertEquals("/root/Storage/Games/Game/scripts", serialized.getString("dir"))
+        assertEquals("/root/Storage/Games/Game", serialized.getString("root"))
+    }
+
     @Test fun trainersInTheGameFolderMoveWithIt() {
         val list = """[{"exe":"/a/Game/Trainer.exe","args":"-x","delay":7},{"exe":"/a/Game 2/Other.exe","enabled":false}]"""
         val key = "addedTrainers:/a/Game"

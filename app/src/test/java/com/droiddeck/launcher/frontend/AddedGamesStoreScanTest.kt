@@ -179,7 +179,8 @@ class AddedGamesStoreScanTest {
         assertTrue(StoreLaunch.runsPicked(folder, sidecar, script))
         val text = StoreLaunch.launcherText(StoreLaunch.launching(folder, sidecar, script))
         assertTrue(text.contains("set \"DD_EXE=%~dp0Start.bat\""))
-        assertTrue(text.contains("call \"%%DD_EXE%%\" %*"))
+        assertTrue(text.contains("set DD_FWD=%*"))
+        assertTrue(text.contains("call \"%%DD_EXE%%\" %%DD_FWD%%"))
         val gog = StoreGameSidecar(Store.GOG, "1", "Gog", "Game.exe", launcher = StoreLaunch.LAUNCHER)
         assertFalse(StoreLaunch.runsPicked(folder, gog, File(folder, "Game.exe")))
     }
