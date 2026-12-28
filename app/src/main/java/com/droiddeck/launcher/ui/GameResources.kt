@@ -239,19 +239,27 @@ internal fun rememberStoreUrlResolution(
         CatalogItem(resolvedStore, id, title, null, extra = installed?.sidecar?.extra.orEmpty())
     }
     val ctx = LocalContext.current.applicationContext
-    val key = resolvedStore to lookupItem.id
-    val resolved by produceState<Pair<Pair<Store, String>, String?>?>(
+    val requestKey = listOf(
+        resolvedStore,
+        lookupItem.id,
+        lookupItem.title,
+        lookupItem.storeUrl,
+        lookupItem.extra["slug"],
+        lookupItem.extra["baseSlug"],
+        lookupItem.extra["productName"],
+    )
+    val resolved by produceState<Pair<List<Any?>, String?>?>(
         initialValue = null,
-        keys = arrayOf(key, lookupItem.title, lookupItem.storeUrl, lookupItem.extra["slug"], lookupItem.extra["baseSlug"], lookupItem.extra["productName"]),
+        key1 = requestKey,
     ) {
         value = null
         val url = withContext(Dispatchers.IO) {
             runCatching { StoresState.resolveStoreUrl(ctx, resolvedStore, lookupItem) }.getOrNull()
                 ?.let(::specificStoreUrl)
         }
-        value = key to url
+        value = requestKey to url
     }
-    val current = resolved?.takeIf { it.first == key }
+    val current = resolved?.takeIf { it.first == requestKey }
     return if (current == null) ResolvedStoreUrl(null, pending = true) else ResolvedStoreUrl(current.second, pending = false)
 }
 

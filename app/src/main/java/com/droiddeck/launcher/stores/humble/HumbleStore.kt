@@ -144,7 +144,9 @@ internal object HumbleStore {
             prefs.edit().putString(prefKey, resolved).apply()
             return resolved
         }
-        prefs.edit().putString(prefKey, "$NEGATIVE_PREFIX$ts").apply()
+        if (canonicalStoreUrl(prefs.getString(prefKey, null)) == null) {
+            prefs.edit().putString(prefKey, "$NEGATIVE_PREFIX$ts").apply()
+        }
         return null
     }
 
