@@ -77,8 +77,8 @@ class GameExePickerTest {
 
     @Test fun manyJunkBatchScriptsDoNotExhaustExecutableDiscovery() {
         val game = tmp.newFolder("ManyScripts")
-        for (i in 0 until 405) {
-            file(game, "install_%03d.bat".format(i))
+        for (i in 0 until 1605) {
+            file(game, "install_%04d.bat".format(i))
         }
         file(game, "bin/MyGame.exe")
         val ranking = GameExePicker.rank(game)

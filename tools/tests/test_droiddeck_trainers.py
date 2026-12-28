@@ -104,6 +104,23 @@ class GameTest(unittest.TestCase):
         self.assertIsNone(self.pid(game_a_rooted, ["Z:\\root\\Games\\B\\bin\\Other.exe"]))
         self.assertEqual(self.pid(game_a_rooted, ["Z:\\root\\Games\\A\\bin\\Real.exe"]), "100")
 
+    def test_folder_matching_is_anchored_and_maps_bionic_binds(self):
+        game = T["Game"]("/Games/Foo/Launch.cmd")
+        self.assertIsNone(self.pid(game, ["Z:\\data\\backup\\Games\\Foo\\bin\\x.exe"]))
+        self.assertIsNone(self.pid(game, ["Z:\\data\\pfx\\drive_c\\Games\\Foo\\bin\\x.exe"]))
+        self.assertIsNone(self.pid(game, ["Z:\\mygames\\Foo\\bin\\x.exe"]))
+        self.assertEqual(self.pid(game, ["Z:\\Games\\Foo\\bin\\x.exe"]), "100")
+
+        binds = "/storage/emulated/0:/root/Storage|/storage/emulated/0/Games:/root/Storage/Games"
+        with mock.patch.dict(os.environ, {"DDNATV_BINDS": binds, "DDNATV_ROOT": "/data/user/0/app/files/rootfs"}):
+            script_game = T["Game"]("/root/Storage/Games/Game/scripts/Launch.cmd", root="/root/Storage/Games/Game")
+            self.assertEqual(self.pid(script_game, ["Z:\\storage\\emulated\\0\\Games\\Game\\bin\\Real.exe"]), "100")
+            self.assertEqual(self.pid(script_game, ["Z:\\root\\Storage\\Games\\Game\\bin\\Real.exe"]), "100")
+
+            launcher_game = T["Game"]("/root/Storage/Games/Game/Launcher.exe", ["/root/Storage/Games/Game/Trainer.exe"])
+            self.assertEqual(self.pid(launcher_game, ["Z:\\storage\\emulated\\0\\Games\\Game\\Launcher.exe"]), "100")
+            self.assertEqual(self.pid(launcher_game, ["Z:\\storage\\emulated\\0\\Games\\Game\\bin\\Real.exe"]), "100")
+
 
 class MarkTest(unittest.TestCase):
     def test_droiddeck_bionic_keeps_the_mark(self):

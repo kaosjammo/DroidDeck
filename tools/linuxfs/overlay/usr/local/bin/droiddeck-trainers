@@ -61,6 +61,35 @@ def leaf(path):
     return re.split(r"[\\/]", path)[-1].lower()
 
 
+HOST_PREFIXES = ("/data/", "/storage/", "/sdcard/", "/system/", "/apex/", "/vendor/")
+
+
+def host_path(path):
+    """Map a guest path to its Android host path using Bionic's longest-bind mapping (DDNATV_BINDS/DDNATV_ROOT)."""
+    if not path:
+        return None
+    normalized = os.path.normpath(path.replace("\\", "/"))
+    best = ""
+    host = ""
+    for bind in os.environ.get("DDNATV_BINDS", "").split("|"):
+        if ":" not in bind:
+            continue
+        h, g = bind.split(":", 1)
+        g = g.rstrip("/")
+        h = h.rstrip("/")
+        if not g:
+            continue
+        if (normalized == g or normalized.startswith(g + "/")) and len(g) > len(best):
+            best = g
+            host = h
+    if best:
+        return host + normalized[len(best):]
+    root = (os.environ.get("DDNATV_ROOT") or os.environ.get("DROIDDECK_BIONIC_ROOT") or "").rstrip("/")
+    if root and not normalized.startswith(HOST_PREFIXES):
+        return root + normalized
+    return None
+
+
 def directory_key(path):
     if not path:
         return None
@@ -104,12 +133,19 @@ class Game:
     def __init__(self, path, trainers=(), root=None):
         self.name = leaf(path)
         self.script = self.name.endswith((".bat", ".cmd"))
-        parent_key = directory_key(os.path.dirname(path))
+        parent = os.path.dirname(path)
+        parent_key = directory_key(parent)
         root_key = directory_key(root)
         if root_key and parent_key and (parent_key == root_key or parent_key.startswith(root_key)):
-            self.folders = [root_key]
+            bases = [root]
         else:
-            self.folders = [k for k in (parent_key, root_key) if k]
+            bases = [c for c in (parent, root) if c]
+        self.folders = []
+        for base in bases:
+            for candidate in (base, host_path(base)):
+                key = directory_key(candidate)
+                if key and key not in self.folders:
+                    self.folders.append(key)
         self.folder = self.folders[0] if self.folders else None
         self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
         self.seen = False
@@ -120,7 +156,15 @@ class Game:
             normalized = normalized[2:]
         if not normalized.startswith("/"):
             normalized = "/" + normalized
-        return any(folder in normalized for folder in self.folders)
+        if any(normalized.startswith(folder) for folder in self.folders):
+            return True
+        marker = "/rootfs/"
+        at = normalized.find(marker)
+        if at != -1:
+            guest = normalized[at + len(marker) - 1:]
+            if any(guest.startswith(folder) for folder in self.folders):
+                return True
+        return False
 
     def pid(self):
         other = None

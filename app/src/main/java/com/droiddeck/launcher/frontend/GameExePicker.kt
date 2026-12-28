@@ -7,8 +7,6 @@ object GameExePicker {
 
     const val WALK_BUDGET = 400
 
-    private const val SCAN_BUDGET = WALK_BUDGET * 4
-
     const val CONFIDENT_SCORE = 60
 
     const val AMBIGUOUS_MARGIN = 15
@@ -73,7 +71,6 @@ object GameExePicker {
         val found = ArrayList<Pair<File, Int>>()
         var visited = 0
         var scriptsVisited = 0
-        var scanned = 0
         var level = listOf(folder)
         var depth = 0
         walk@ while (level.isNotEmpty()) {
@@ -81,15 +78,13 @@ object GameExePicker {
             for (dir in level) {
                 val entries = dir.listFiles()?.sortedBy { it.name.lowercase() } ?: continue
                 for (f in entries) {
-                    if (visited >= WALK_BUDGET || scanned >= SCAN_BUDGET) break@walk
+                    if (visited >= WALK_BUDGET) break@walk
                     val attrs = attributes(f) ?: continue
                     if (attrs.isSymbolicLink) continue
                     if (attrs.isDirectory) {
                         visited++
-                        scanned++
                         if (depth < MAX_DEPTH && !skipDir(f, f.relativeTo(folder).invariantSeparatorsPath)) next.add(f)
                     } else if (attrs.isRegularFile && !f.name.startsWith(".") && isLaunchable(f.name)) {
-                        scanned++
                         if (JUNK_EXE_RE.matches(f.nameWithoutExtension)) continue
                         if (isBatchScript(f.name)) {
                             if (scriptsVisited >= WALK_BUDGET) continue
