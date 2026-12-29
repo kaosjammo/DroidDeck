@@ -656,6 +656,8 @@ internal fun ProtonOptions(
     onSyncBackend: (String) -> Unit, onFexPreset: (String) -> Unit, onForceSsbs: (Boolean) -> Unit,
     protonAutoUpdates: Boolean = true,
     onProtonAutoUpdates: (Boolean) -> Unit = {},
+    translator: String = com.droiddeck.launcher.core.TranslationEngine.DEFAULT.id,
+    onTranslator: (String) -> Unit = {},
 ) {
     val host = rememberMenuHost()
     ToggleRow(
@@ -674,6 +676,20 @@ internal fun ProtonOptions(
             ),
             syncBackend,
         ) { id -> host.open = null; onSyncBackend(id) }
+    }
+    val selectedTranslator = com.droiddeck.launcher.core.TranslationEngine.fromId(translator)
+    SettingsRow(
+        stringResource(R.string.translator_title),
+        stringResource(if (selectedTranslator == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_note else R.string.translator_hint),
+        stacked = true,
+    ) {
+        SegmentedTabs(
+            listOf(
+                com.droiddeck.launcher.core.TranslationEngine.FEX.id to stringResource(R.string.translator_fex),
+                com.droiddeck.launcher.core.TranslationEngine.HEX.id to stringResource(R.string.translator_hex),
+            ),
+            selectedTranslator.id,
+        ) { id -> host.open = null; onTranslator(id) }
     }
     ChoiceRow(
         host, "fex", stringResource(R.string.fex_preset_title), stringResource(R.string.fex_next_launch),

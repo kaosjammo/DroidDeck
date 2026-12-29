@@ -646,6 +646,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var resolution by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.DEFAULT_RESOLUTION)
     private var resolutionPortrait by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE)
     private var fexPreset by mutableStateOf("")
+    private var translator by mutableStateOf(com.droiddeck.launcher.core.TranslationEngine.DEFAULT.id)
     private var forceSsbs by mutableStateOf(false)
     private var protonAutoUpdates by mutableStateOf(true)
     private var steamClientArch by mutableStateOf("arm64")
@@ -3094,6 +3095,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         showMapping = false
         showComponents = true
         fexPreset = SessionPrefs.fexPreset(this)
+        translator = SessionPrefs.translator(this)
         forceSsbs = SessionPrefs.forceSsbs(this)
         protonAutoUpdates = SessionPrefs.protonAutoUpdates(this)
         fastSync = SessionPrefs.fastSync(this)
@@ -3166,6 +3168,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 navRequest = "npu"
             },
             generalFexPreset = fexPreset,
+            generalTranslator = translator,
             gpu = drivers.state(),
             gpuActions = com.droiddeck.launcher.ui.GpuDriversActions(
                 onAuto = { on -> drivers.setMode(on) },
@@ -3215,6 +3218,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     onForceSsbs = { on -> SessionPrefs.setForceSsbs(this, on); forceSsbs = on },
                     protonAutoUpdates = protonAutoUpdates,
                     onProtonAutoUpdates = { on -> protons.setAutoUpdates(on); protonAutoUpdates = on },
+                    translator = translator,
+                    onTranslator = { id -> SessionPrefs.setTranslator(this, id); translator = id },
                 )
             },
         )
@@ -3815,6 +3820,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)
+        translator = SessionPrefs.translator(this)
         forceSsbs = SessionPrefs.forceSsbs(this)
         protonAutoUpdates = SessionPrefs.protonAutoUpdates(this)
         fastSync = SessionPrefs.fastSync(this)

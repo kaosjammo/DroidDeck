@@ -266,8 +266,9 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
-                Log.i(TAG, "stop requested from the notification")
-                stopSession(0)
+                val relaunch = intent.getBooleanExtra(EXTRA_RELAUNCH, false)
+                Log.i(TAG, if (relaunch) "relaunch requested" else "stop requested from the notification")
+                stopSession(0, relaunch = relaunch)
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_THAW -> {
@@ -683,6 +684,7 @@ class SessionService : Service() {
         val stillStarting = { gen == sessionGen && SessionState.running }
         val prootPack = LinuxRuntime.patchedProot(this) || AddonPack.PROOT.awaitNow(this, stillStarting)
         val directAudioPack = AddonPack.DIRECTAUDIO.awaitNow(this, stillStarting)
+        if (AddonPack.HEX.available && stillStarting()) AddonPack.HEX.awaitNow(this, stillStarting)
         val systemVulkan = SystemVulkanDriver.usesDefault(SessionPrefs.linuxDriver(this))
         val powerVrPack = !systemVulkan || (stillStarting() && AddonPack.POWERVR.awaitNow(this, stillStarting))
         if (!stillStarting()) {
@@ -3723,6 +3725,7 @@ class SessionService : Service() {
         internal const val CHANNEL_ID = "session"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.droiddeck.launcher.STOP_SESSION"
+        private const val EXTRA_RELAUNCH = "relaunch"
         private const val ACTION_CANCEL_THAW = "com.droiddeck.launcher.CANCEL_THAW"
         const val ACTION_RESUME = "com.droiddeck.launcher.RESUME_SESSION"
         private const val ACTION_SAVE_SNAPSHOT = "com.droiddeck.launcher.SAVE_SESSION"
@@ -3851,6 +3854,19 @@ class SessionService : Service() {
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun relaunch(context: Context, next: Intent) {
+            SessionState.queueRelaunch(next)
+            if (!SessionState.running) {
+                context.startActivity(next)
+                return
+            }
+            context.startService(
+                Intent(context, SessionService::class.java)
+                    .setAction(ACTION_STOP)
+                    .putExtra(EXTRA_RELAUNCH, true),
+            )
         }
 
         /** Gives up a start that has not come up: a thaw keeps its frozen session, any other start is stopped as by [stop]. */

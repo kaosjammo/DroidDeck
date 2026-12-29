@@ -160,6 +160,7 @@ fun ComponentsPage(
     games: List<Library.SteamGame> = emptyList(),
     initialGameKey: String? = null,
     generalFexPreset: String = "",
+    generalTranslator: String = com.droiddeck.launcher.core.TranslationEngine.DEFAULT.id,
     requestInitialFocus: Boolean = true,
     gpu: GpuDriversState = GpuDriversState(),
     gpuActions: GpuDriversActions = GpuDriversActions(),
@@ -188,6 +189,7 @@ fun ComponentsPage(
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
+    var translatorMenu by remember { mutableStateOf(false) }
     var gameProtonMenu by remember { mutableStateOf(false) }
     var gameProtonId by remember { mutableStateOf<String?>(null) }
     var gameProtonChoice by remember { mutableStateOf<ProtonDefault.GameChoice?>(null) }
@@ -276,6 +278,30 @@ fun ComponentsPage(
             runCatching {
                 withContext(Dispatchers.IO) {
                     GameEnvironmentStore.setGameFexPreset(ctx, game.profileKey, preset)
+                }
+            }.onSuccess { saved ->
+                environment = saved
+                if (selectedGameKey == game.profileKey) {
+                    environmentError = false
+                    profileNotice = ctx.getString(R.string.comp_game_saved_next, game.name)
+                }
+            }.onFailure {
+                if (selectedGameKey == game.profileKey) {
+                    environmentError = true
+                    profileNotice = ctx.getString(R.string.comp_game_save_failed, it.message ?: it.javaClass.simpleName)
+                }
+            }
+            environmentBusy = false
+        }
+    }
+    fun setGameTranslator(engine: String?) {
+        val game = selectedGame ?: return
+        environmentBusy = true
+        profileNotice = null
+        coroutine.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    GameEnvironmentStore.setGameTranslator(ctx, game.profileKey, engine)
                 }
             }.onSuccess { saved ->
                 environment = saved
@@ -812,11 +838,19 @@ fun ComponentsPage(
                     }
                     ComponentsManager.gameComponents(ctx, key).forEach { (c, f) -> chips += "${ComponentsManager.LABEL[c] ?: c}: ${f.removeSuffix(".wcp")}" }
                     if (env != null && GameEnvironment.validScope(key)) {
+                        GameEnvironment.gameTranslator(env, key)?.let { id ->
+                            val label = if (id == com.droiddeck.launcher.core.TranslationEngine.HEX.id) {
+                                ctx.getString(R.string.translator_hex_short)
+                            } else {
+                                ctx.getString(R.string.translator_fex)
+                            }
+                            chips += ctx.getString(R.string.translator_title) + ": " + label
+                        }
                         GameEnvironment.gameFexPreset(env, key)?.let { id ->
                             val label = FexPreset.all.firstOrNull { it.id == id }?.let { ctx.getString(it.label) } ?: id
                             chips += ctx.getString(R.string.fex_preset_title) + ": " + label
                         }
-                        val extra = env.entries(key).keys.count { it !in FexPreset.environmentKeys }
+                        val extra = env.entries(key).keys.count { it !in FexPreset.environmentKeys && it != GameEnvironment.TRANSLATOR }
                         if (extra > 0) chips += ctx.getString(R.string.game_env_title) + " · " + extra
                     }
                     val picks = WinComponents.picks(ctx, key)
@@ -1032,6 +1066,7 @@ fun ComponentsPage(
                 game = g,
                 config = environment,
                 generalFexPreset = generalFexPreset,
+                generalTranslator = generalTranslator,
                 generalProton = defaultView?.proton,
                 protons = views.map { it.proton },
                 protonId = gameProtonId,
@@ -1042,12 +1077,15 @@ fun ComponentsPage(
                 componentMenu = gameComponentMenu,
                 protonMenu = gameProtonMenu,
                 fexMenu = fexMenu,
+                translatorMenu = translatorMenu,
                 busy = environmentBusy || profileLoading,
                 error = environmentError,
                 notice = profileNotice,
                 winComponentsRevision = winComponentsRevision,
                 onFexMenu = { fexMenu = it },
                 onFexPreset = ::setGameFexPreset,
+                onTranslatorMenu = { translatorMenu = it },
+                onTranslator = ::setGameTranslator,
                 onProtonMenu = { gameProtonMenu = it },
                 onProton = ::setGameProton,
                 onComponentMenu = { gameComponentMenu = it },
@@ -1311,6 +1349,7 @@ private fun GameComponentOverrides(
     game: Library.SteamGame,
     config: GameEnvironment.Config?,
     generalFexPreset: String,
+    generalTranslator: String,
     generalProton: ComponentsManager.Proton?,
     protons: List<ComponentsManager.Proton>,
     protonId: String?,
@@ -1321,12 +1360,15 @@ private fun GameComponentOverrides(
     componentMenu: String?,
     protonMenu: Boolean,
     fexMenu: Boolean,
+    translatorMenu: Boolean,
     busy: Boolean,
     error: Boolean,
     notice: String?,
     winComponentsRevision: Int,
     onFexMenu: (Boolean) -> Unit,
     onFexPreset: (String?) -> Unit,
+    onTranslatorMenu: (Boolean) -> Unit,
+    onTranslator: (String?) -> Unit,
     onProtonMenu: (Boolean) -> Unit,
     onProton: (String?) -> Unit,
     onComponentMenu: (String?) -> Unit,
@@ -1339,6 +1381,17 @@ private fun GameComponentOverrides(
 ) {
     val context = LocalContext.current
     val override = config?.let { GameEnvironment.gameFexPreset(it, game.profileKey) }
+    val translatorOverride = config?.let { GameEnvironment.gameTranslator(it, game.profileKey) }
+    val effectiveTranslator = com.droiddeck.launcher.core.TranslationEngine.fromId(translatorOverride ?: generalTranslator)
+    val generalTranslatorLabel = stringResource(
+        if (com.droiddeck.launcher.core.TranslationEngine.fromId(generalTranslator) == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_short
+        else R.string.translator_fex,
+    )
+    val translatorChipLabel = when {
+        translatorOverride == null -> "${stringResource(R.string.comp_game_use_general)} · $generalTranslatorLabel"
+        effectiveTranslator == com.droiddeck.launcher.core.TranslationEngine.HEX -> stringResource(R.string.translator_hex)
+        else -> stringResource(R.string.translator_fex)
+    }
     val upscale = config?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, game.profileKey) }
     val npuHere = remember(game.profileKey) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     val proton = protons.firstOrNull { it.id == protonId }
@@ -1353,7 +1406,45 @@ private fun GameComponentOverrides(
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        SettingsGroup(stringResource(R.string.fex_preset_title)) {
+        SettingsGroup(stringResource(R.string.translator_title)) {
+            SettingsRow(
+                stringResource(R.string.translator_title),
+                stringResource(
+                    if (translatorOverride == null) R.string.translator_game_inherited
+                    else if (effectiveTranslator == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_note
+                    else R.string.translator_game_override,
+                ),
+            ) {
+                Box {
+                    ValueChip(
+                        translatorChipLabel,
+                        translatorMenu,
+                        enabled = config != null && !busy,
+                        modifier = Modifier.widthIn(max = 280.dp),
+                    ) { onTranslatorMenu(!translatorMenu) }
+                    AnchoredMenu(
+                        translatorMenu,
+                        onDismiss = { onTranslatorMenu(false) },
+                        title = stringResource(R.string.translator_title),
+                    ) { first ->
+                        MenuItem(
+                            stringResource(R.string.comp_game_use_general),
+                            checked = translatorOverride == null,
+                            detail = generalTranslatorLabel,
+                            focusRequester = first,
+                        ) { onTranslator(null); onTranslatorMenu(false) }
+                        MenuItem(
+                            stringResource(R.string.translator_fex),
+                            checked = translatorOverride == com.droiddeck.launcher.core.TranslationEngine.FEX.id,
+                        ) { onTranslator(com.droiddeck.launcher.core.TranslationEngine.FEX.id); onTranslatorMenu(false) }
+                        MenuItem(
+                            stringResource(R.string.translator_hex),
+                            checked = translatorOverride == com.droiddeck.launcher.core.TranslationEngine.HEX.id,
+                            detail = stringResource(R.string.translator_hex_note),
+                        ) { onTranslator(com.droiddeck.launcher.core.TranslationEngine.HEX.id); onTranslatorMenu(false) }
+                    }
+                }
+            }
             SettingsRow(
                 stringResource(R.string.comp_game_fex),
                 stringResource(if (override == null) R.string.comp_game_fex_inherited else R.string.comp_game_fex_override),

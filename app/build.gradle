@@ -104,9 +104,10 @@ def trackingPack = rootProject.file('tools/packs/tracking/release.env').readLine
 def prootPackPin = rootProject.file('tools/packs/proot/release.env').readLines()
     .findAll { it.contains('=') && !it.startsWith('#') }
     .collectEntries { def kv = it.split('=', 2); [(kv[0].trim()): kv[1].trim()] }
-def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic', 'upscale', 'machlator'].collectEntries { name ->
+def addonPacks = ['proot', 'directaudio', 'tracking', 'xbox', 'comet', 'butler', 'powervr', 'ubisoft', 'rockstar', 'dirt', 'epic', 'upscale', 'machlator', 'hex'].collectEntries { name ->
     def pack = file("build/packs/${name}.tar.zst")
     if (!pack.isFile()) {
+        if (name == 'hex') return [(name): [sha256: '', size: 0L]]
         if (ciBuild && !unitTestsOnly) throw new GradleException("Add-on pack ${pack} is missing: run tools/packs/build.sh app/build/packs")
         if (name == 'proot' && prootPackPin.PROOT_PACK_SHA256) {
             return [(name): [sha256: prootPackPin.PROOT_PACK_SHA256, size: (prootPackPin.PROOT_PACK_SIZE ?: '0') as long]]
@@ -209,11 +210,15 @@ android {
     }
 
     buildTypes {
+        def hexIsolated = project.findProperty('hexIsolated')?.toString()?.toBoolean() ?: false
         debug {
             minifyEnabled false
             signingConfig signingConfigs.testkey
             def localSuffix = localBuildOptions.getProperty('droiddeck.debugApplicationIdSuffix')
-            if (localSuffix) {
+            if (hexIsolated) {
+                applicationIdSuffix '.hex'
+                resValue 'string', 'app_name', 'DroidDeck HEX'
+            } else if (localSuffix) {
                 applicationIdSuffix localSuffix
                 resValue 'string', 'app_name', 'DroidDeck XR Dev'
             }
@@ -223,6 +228,10 @@ android {
             minifyEnabled ciBuild || project.hasProperty('shrinkCode')
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.testkey
+            if (hexIsolated) {
+                applicationIdSuffix '.hex'
+                resValue 'string', 'app_name', 'DroidDeck HEX'
+            }
         }
     }
 

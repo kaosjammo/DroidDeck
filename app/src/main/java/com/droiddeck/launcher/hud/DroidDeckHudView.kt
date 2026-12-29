@@ -107,6 +107,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showNet = true
     private var showResolution = true
     private var showProton = true
+    private var showTranslator = true
     private var showSession = true
 
     private var engineLabel = ""
@@ -115,6 +116,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var gpuModel = ""
     private var gpuSpoofName = ""
     private var wineVersion = ""
+    private var translatorLabel = ""
     private var upscaleText = ""
     private var graphicsWrapper = ""
     private var dxvkVersion = ""
@@ -285,6 +287,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
+    fun setTranslator(s: String?) { if ((s ?: "") != translatorLabel) { translatorLabel = s ?: ""; post { rebuildAndInvalidate() } } }
     /** The in-game upscaler's backend and its time per frame (empty: not running). */
     fun setUpscale(s: String?) { if ((s ?: "") != upscaleText) { upscaleText = s ?: ""; post { rebuildAndInvalidate() } } }
 
@@ -362,6 +365,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         showNet = switchOn("showNet")
         showResolution = switchOn("showResolution")
         showProton = switchOn("showProton")
+        showTranslator = switchOn("showTranslator")
         showSession = switchOn("showSession")
         tempDisplay = HudMetrics.TempDisplay.from(cfg)
         lockController.setLocked(cfg.get("hudLocked", "0") == "1")
@@ -829,6 +833,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showHdr" -> "HDR" to colHdr
         "showResolution" -> "RES" to colDim
         "showProton" -> "PROTON" to colVram
+        "showTranslator" -> "ENGINE" to colVram
         "showUpscale" -> "UPSCALE" to colFps
         "showSession" -> "TIME" to colDim
         else -> key.removePrefix("show") to colDim
@@ -867,6 +872,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showHdr" -> if (showHdrLine()) hdrValue(valuePx) else listOf(Span("off", colDim, valuePx))
             "showResolution" -> listOf(Span(resolutionString(), colValue, valuePx))
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
+            "showTranslator" -> listOf(Span(translatorLabel.ifBlank { "—" }, colVram, valuePx))
             "showUpscale" -> listOf(Span(upscaleText.ifBlank { "—" }, colValue, valuePx))
             "showSession" -> listOf(Span(elapsedString(), colValue, valuePx))
             else -> listOf(Span("—", colDim, valuePx))

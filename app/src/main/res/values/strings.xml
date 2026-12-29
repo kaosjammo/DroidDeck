@@ -164,6 +164,18 @@
     <string name="sync_backend_fsync">fsync</string>
     <string name="sync_backend_wineserver">wineserver</string>
     <string name="fex_preset_title">FEX preset</string>
+    <string name="translator_title">Translation engine</string>
+    <string name="translator_hint">Translates 64-bit Windows games for ARM64. Applies on the next launch.</string>
+    <string name="translator_fex">FEX</string>
+    <string name="translator_hex">HEX (Experimental)</string>
+    <string name="translator_hex_short">HEX</string>
+    <string name="translator_hex_note">Experimental 64-bit x86-64 engine. 32-bit games require FEX.</string>
+    <string name="translator_game_inherited">Using general default.</string>
+    <string name="translator_game_override">Overridden for this game.</string>
+    <string name="translator_restart_title">Restart game?</string>
+    <string name="translator_restart_body">Switch %1$s to %2$s? Restart now to use the new engine. Any unsaved progress will be lost.</string>
+    <string name="translator_restart_now">Restart game</string>
+    <string name="translator_restart_later">Next launch</string>
     <string name="fex_next_launch">Applies on the next game launch.</string>
     <string name="game_settings_title">Games</string>
     <string name="fex_default_label">Stock FEX</string>
@@ -922,6 +934,7 @@
     <string name="hud_metric_network">Network</string>
     <string name="hud_metric_resolution">Resolution</string>
     <string name="hud_metric_proton">Proton version</string>
+    <string name="hud_metric_translator">Translation engine</string>
     <string name="hud_metric_upscale">In-game upscaler</string>
     <string name="hud_metric_session">Session time</string>
     <string name="hud_metric_clock">Clock</string>

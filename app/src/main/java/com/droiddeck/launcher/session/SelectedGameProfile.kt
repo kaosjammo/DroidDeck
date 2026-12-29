@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.FexPreset
 import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.core.TranslationEngine
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.gpu.FrameGen
 
@@ -21,9 +22,11 @@ data class SelectedGameProfile(
     val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val frameGenInherited: Boolean = true,
     val locale: String? = null,
+    val translator: ProfileValue = ProfileValue(TranslationEngine.DEFAULT.id, true),
 ) {
     val hasOverrides: Boolean
         get() = !fexPreset.inherited ||
+            !translator.inherited ||
             !proton.inherited ||
             components.values.any { !it.inherited } ||
             environmentOverrides > 0 ||
@@ -46,9 +49,11 @@ data class SelectedGameProfile(
             gameWindowsComponents: List<String>,
             frameGenMode: FrameGen.Mode = FrameGen.Mode.OFF,
             frameGenInherited: Boolean = true,
+            generalTranslator: String = TranslationEngine.DEFAULT.id,
         ): SelectedGameProfile? {
             val game = games.firstOrNull { it.profileKey == selectedAppId.toString() } ?: return null
             val fexOverride = GameEnvironment.gameFexPreset(environment, game.profileKey)
+            val translatorOverride = GameEnvironment.gameTranslator(environment, game.profileKey)
             val selectedProtonId = if (gameProtonChoice == null) generalProtonId else gameProtonId
             val selectedProton = snapshot.protons.firstOrNull { it.proton.id == selectedProtonId }
             val packages = snapshot.packages.associateBy { it.file }
@@ -62,7 +67,7 @@ data class SelectedGameProfile(
             }
             val otherEnvironment = environment.games[game.profileKey].orEmpty().keys - FexPreset.environmentKeys -
                 GameEnvironment.NO_STEAM - GameEnvironment.GAME_RESOLUTION -
-                GameEnvironment.LOCALE
+                GameEnvironment.LOCALE - GameEnvironment.TRANSLATOR
             return SelectedGameProfile(
                 appId = selectedAppId,
                 name = game.name,
@@ -80,6 +85,7 @@ data class SelectedGameProfile(
                 frameGen = frameGenMode,
                 frameGenInherited = frameGenInherited,
                 locale = GameEnvironment.gameLocale(environment, game.profileKey),
+                translator = ProfileValue(translatorOverride ?: generalTranslator, translatorOverride == null),
             )
         }
     }

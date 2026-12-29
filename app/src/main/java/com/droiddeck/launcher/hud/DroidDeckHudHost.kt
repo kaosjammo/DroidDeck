@@ -51,6 +51,8 @@ class DroidDeckHudHost(context: Context) {
     private var gpuName = ""
     private var protonPid = 0
     private var proton = ""
+    private var translatorPid = 0
+    private var translator = ""
     @Volatile private var lastWindow: String? = null
     @Volatile private var presentingWindow: String? = null
     @Volatile private var lastCompositorFrameNanos = 0L
@@ -360,6 +362,23 @@ class DroidDeckHudHost(context: Context) {
                 proton = protonName(pid)?.let { toolLabel(it, LinuxRuntime.rootDir(context)) } ?: proton
             }
             hud.setWineVersion(proton)
+        }
+        if ("showTranslator" in rows) {
+            val pid = feed.pid
+            if (pid <= 0) {
+                translatorPid = 0
+                translator = ""
+            } else if (pid != translatorPid || translator.isEmpty()) {
+                val detected = translatorName(pid)
+                if (detected != null) {
+                    translatorPid = pid
+                    translator = detected
+                } else if (pid != translatorPid) {
+                    translatorPid = pid
+                    translator = ""
+                }
+            }
+            hud.setTranslator(translator)
         }
         if ("showUpscale" in rows) {
             val upscale = com.droiddeck.launcher.session.UpscaleComponent.status(context)?.takeIf { it.active }
@@ -683,6 +702,12 @@ class DroidDeckHudHost(context: Context) {
             val paths = environ.firstOrNull { it.startsWith("STEAM_COMPAT_TOOL_PATHS=") }?.substringAfter('=') ?: return null
             paths.split(':').firstOrNull { it.isNotBlank() }?.trimEnd('/')?.substringAfterLast('/')
         }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        internal fun translatorName(pid: Int): String? {
+            val maps = runCatching { File("/proc/$pid/maps").readText(Charsets.UTF_8) }.getOrNull()
+            val environ = runCatching { File("/proc/$pid/environ").readBytes().toString(Charsets.UTF_8) }.getOrNull()
+            return com.droiddeck.launcher.core.TranslationEngine.detectFromProc(maps, environ)?.hudTag
+        }
 
         /** Machlator's tool folder (".machlator") reads as Machlator and the version MacGames staged. */
         internal fun toolLabel(folder: String, root: File): String {

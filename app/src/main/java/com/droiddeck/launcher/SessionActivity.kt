@@ -845,6 +845,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val drawerGameInventory = GameProfileInventoryCache<Library.SteamGame>()
     @Volatile private var drawerGameInventoryRevision = 0L
     private var drawerGameFexPresetSaving by mutableStateOf(false)
+    private var drawerGameTranslatorSaving by mutableStateOf(false)
+    private data class TranslatorRestartPrompt(val appId: Long?, val gameName: String, val engineLabel: String)
+    private var translatorRestartPrompt by mutableStateOf<TranslatorRestartPrompt?>(null)
     private var drawerGameNoSteamSaving by mutableStateOf(false)
     private var drawerGameLocaleSaving by mutableStateOf(localeSaveInFlight)
     private val drawerGameProfileFollowState = GameProfileFollowState()
@@ -1012,6 +1015,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val appliedFrameGenMode get() = appliedFrameGen?.mode
     @Volatile private var appliedFrameGenHz: Float? = null
     private var fexPreset by mutableStateOf("")
+    private var translator by mutableStateOf(com.droiddeck.launcher.core.TranslationEngine.DEFAULT.id)
     private var suspendPolicy by mutableStateOf(SessionPrefs.SUSPEND_MANUAL)
     private var steamDownloadsInBackground by mutableStateOf(false)
     private var adaptiveDelay by mutableStateOf(0)
@@ -1795,6 +1799,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     onDismiss = { gestureSettingsOpen = false },
                     onSaved = { gestureSettingsOpen = false; refreshGestureConfig() },
                 )
+                translatorRestartPrompt?.let { prompt ->
+                    com.droiddeck.launcher.ui.TranslatorRestartDialog(
+                        gameName = prompt.gameName,
+                        engineLabel = prompt.engineLabel,
+                        onRestart = {
+                            translatorRestartPrompt = null
+                            restartRunningGameForTranslator(prompt.appId)
+                        },
+                        onDismiss = { translatorRestartPrompt = null },
+                    )
+                }
                 androidx.compose.runtime.LaunchedEffect(drawerOpen, menuOwnsController) {
                     if (drawerOpen) {
                         syncLossless()
@@ -2112,6 +2127,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         setRelativeMouse(mode)
     }
     private val menuOnFexPreset: (String) -> Unit = { v -> SessionPrefs.setFexPreset(this@SessionActivity, v); readPrefs() }
+    private val menuOnTranslator: (String) -> Unit = { v ->
+        val previous = com.droiddeck.launcher.core.TranslationEngine.fromId(translator)
+        val next = com.droiddeck.launcher.core.TranslationEngine.fromId(v)
+        SessionPrefs.setTranslator(this@SessionActivity, next.id)
+        readPrefs()
+        refreshDrawerGameProfile()
+        if (next != previous) offerTranslatorRestartIfRunning(changedAppId = null, targetEngine = next)
+    }
     private val menuOnFullscreenMode: (FullscreenMode) -> Unit = { mode ->
         SessionPrefs.setSessionFullscreenMode(this@SessionActivity, mode)
         sessionFullscreenMode = mode
@@ -2365,6 +2388,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onPen = menuOnPen,
             onPenPalm = menuOnPenPalm,
             fexPreset = fexPreset,
+            translator = com.droiddeck.launcher.ui.TranslatorDrawerState(
+                engine = translator,
+                saving = drawerGameTranslatorSaving,
+                onEngine = menuOnTranslator,
+                onGameEngine = ::setDrawerGameTranslator,
+            ),
             secondScreenMode = secondScreenMode,
             secondScreenNone = !bottomOutputActive && !dockDrawer(),
             dualScreenMode = dualScreenSessionMode,
@@ -3044,6 +3073,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameWindowsComponents = WinComponents.picks(this, game.profileKey),
             frameGenMode = FrameGen.mode(this, game.profileKey),
             frameGenInherited = !FrameGen.hasGameOverride(this, game.profileKey),
+            generalTranslator = SessionPrefs.translator(this),
         )
     }
 
@@ -3144,6 +3174,103 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 refreshDrawerGameProfile()
             }
         }, "drawer-game-fex-preset").start()
+    }
+
+    private fun setDrawerGameTranslator(appId: Long, engine: String?) {
+        if (drawerGameTranslatorSaving) return
+        drawerGameTranslatorSaving = true
+        val name = drawerGameProfileRefresh.data?.profiles?.firstOrNull { it.first == appId }?.second ?: appId.toString()
+        val previousEffective = com.droiddeck.launcher.core.TranslationEngine.fromId(
+            drawerGameProfileRefresh.data?.takeIf { it.selectedAppId == appId }?.profile?.translator?.value
+                ?: SessionPrefs.translator(this),
+        )
+        val nextEffective = com.droiddeck.launcher.core.TranslationEngine.fromId(engine ?: SessionPrefs.translator(this))
+        Thread({
+            var saved = false
+            val message = try {
+                GameEnvironmentStore.setGameTranslator(this, appId.toString(), engine)
+                saved = true
+                getString(R.string.comp_game_saved_next, name)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not save the game translation engine for $appId", error)
+                getString(R.string.session_profile_save_failed, error.message ?: error.javaClass.simpleName)
+            }
+            uiHandler.post {
+                drawerGameTranslatorSaving = false
+                refreshDrawerGameProfile()
+                if (saved && nextEffective != previousEffective) {
+                    if (!offerTranslatorRestartIfRunning(changedAppId = appId, targetEngine = nextEffective)) {
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }, "drawer-game-translator").start()
+    }
+
+    private fun runningGameForRestart(): Pair<Long?, String>? {
+        if (!SessionState.running) return null
+        if (SessionState.mode == SessionService.MODE_RUN) {
+            val appId = drawerGameProfileId ?: intent.getStringExtra(SessionService.EXTRA_GAME_ID)?.toLongOrNull()
+            val name = appId?.let { id -> drawerGameProfileRefresh.data?.profiles?.firstOrNull { it.first == id }?.second }
+                ?: com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program)
+                ?: getString(R.string.session_ended_program)
+            return appId to name
+        }
+        if (SessionState.mode == SessionService.MODE_STEAM) {
+            val profiles = drawerGameProfileRefresh.data?.profiles.orEmpty()
+            val installedIds = profiles.mapTo(mutableSetOf()) { it.first }
+            val activeId = AgentGuest.activeSteamAppId(this, installedIds)
+                ?: drawerGameProfileId?.takeIf { ::hud.isInitialized && hud.liveFps != null }
+                ?: return null
+            val name = profiles.firstOrNull { it.first == activeId }?.second ?: activeId.toString()
+            return activeId to name
+        }
+        return null
+    }
+
+    private fun offerTranslatorRestartIfRunning(
+        changedAppId: Long?,
+        targetEngine: com.droiddeck.launcher.core.TranslationEngine,
+    ): Boolean {
+        val (runningAppId, gameName) = runningGameForRestart() ?: return false
+        if (changedAppId != null && runningAppId != null && changedAppId != runningAppId) return false
+        if (changedAppId == null && runningAppId != null) {
+            val existingOverride = runCatching {
+                com.droiddeck.launcher.core.GameEnvironment.gameTranslator(
+                    GameEnvironmentStore.read(this),
+                    runningAppId.toString(),
+                )
+            }.getOrNull()
+            if (existingOverride != null) return false
+        }
+        val engineLabel = getString(
+            if (targetEngine == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_short
+            else R.string.translator_fex,
+        )
+        translatorRestartPrompt = TranslatorRestartPrompt(runningAppId, gameName, engineLabel)
+        return true
+    }
+
+    private fun restartRunningGameForTranslator(appId: Long?) {
+        drawerOpen = false
+        val next = when (SessionState.mode) {
+            SessionService.MODE_RUN -> Intent(this, SessionActivity::class.java).apply {
+                intent?.extras?.let { putExtras(it) }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            SessionService.MODE_STEAM -> Intent(this, SessionActivity::class.java).apply {
+                putExtra(SessionService.EXTRA_MODE, SessionService.MODE_STEAM)
+                val url = appId?.toString()?.takeIf(com.droiddeck.launcher.frontend.GameLaunchLink::validId)
+                    ?.let(com.droiddeck.launcher.frontend.GameLaunchLink::steamUrl)
+                    ?: intent?.getStringExtra(SessionService.EXTRA_STEAM_URL)
+                if (url != null) putExtra(SessionService.EXTRA_STEAM_URL, url)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            else -> return
+        }
+        SessionService.relaunch(this, next)
     }
 
     private fun setDrawerGameNoSteam(appId: Long, on: Boolean) {
@@ -3493,6 +3620,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         requestRelativeMouse()
         loadFrameGenFor(frameGenTargetGameId())
         fexPreset = SessionPrefs.fexPreset(this)
+        translator = SessionPrefs.translator(this)
         suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
         steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
         adaptiveDelay = SessionPrefs.adaptiveSuspendDelaySeconds(this)

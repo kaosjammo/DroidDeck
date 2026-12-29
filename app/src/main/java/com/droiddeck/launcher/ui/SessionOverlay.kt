@@ -257,6 +257,13 @@ data class AirTriggerMenu(
     val actions: Map<AirTrigger, AirTriggerAction> = emptyMap(), val rates: Map<AirTrigger, RapidFireRate> = emptyMap(),
 )
 
+data class TranslatorDrawerState(
+    val engine: String = com.droiddeck.launcher.core.TranslationEngine.DEFAULT.id,
+    val saving: Boolean = false,
+    val onEngine: (String) -> Unit = {},
+    val onGameEngine: (Long, String?) -> Unit = { _, _ -> },
+)
+
 class DrawerActions(
     val hexen: com.droiddeck.launcher.Hexen? = null,
     val nss: com.droiddeck.launcher.Hexen? = null,
@@ -302,6 +309,7 @@ class DrawerActions(
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
+    val translator: TranslatorDrawerState = TranslatorDrawerState(),
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
     val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
@@ -1275,6 +1283,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
     val colors = MaterialTheme.colorScheme
     if (a.steam || a.direct) SelectedGameProfileGroup(host, a, track)
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
+        DrawerTranslatorRow(host, a, track("translator"))
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
         DrawerLocaleRow(host, a, track("locale"))
@@ -2118,6 +2127,112 @@ private fun RelativeMouseRow(host: MenuHost, a: DrawerActions, modifier: Modifie
 }
 
 @Composable
+private fun DrawerTranslatorRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
+    val appId = a.selectedGameProfileId
+    val profile = a.selectedGameProfile?.takeIf { it.appId == appId }
+    val inherited = profile?.translator?.inherited == true
+    val effective = com.droiddeck.launcher.core.TranslationEngine.fromId(profile?.translator?.value ?: a.translator.engine)
+    val general = com.droiddeck.launcher.core.TranslationEngine.fromId(a.translator.engine)
+    val generalLabel = stringResource(
+        if (general == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_short
+        else R.string.translator_fex,
+    )
+    val hint = when {
+        profile == null && effective == com.droiddeck.launcher.core.TranslationEngine.HEX -> stringResource(R.string.translator_hex_note)
+        profile == null -> null
+        inherited -> stringResource(R.string.translator_game_inherited)
+        effective == com.droiddeck.launcher.core.TranslationEngine.HEX -> stringResource(R.string.translator_hex_note)
+        else -> stringResource(R.string.translator_game_override)
+    }
+    val chipLabel = when {
+        appId != null && profile == null -> "-"
+        appId != null && inherited -> "${stringResource(R.string.comp_game_use_general)} · $generalLabel"
+        effective == com.droiddeck.launcher.core.TranslationEngine.HEX -> stringResource(R.string.translator_hex)
+        else -> stringResource(R.string.translator_fex)
+    }
+    val selectedOverride = if (appId == null) effective.id else if (inherited) null else effective.id
+    SettingsRow(stringResource(R.string.translator_title), hint, highlighted = host.open == "translator") {
+        if (appId != null && profile == null) {
+            ValueChip("-", false, enabled = false, modifier = modifier) {}
+        } else {
+            Box {
+                ValueChip(
+                    chipLabel,
+                    host.open == "translator",
+                    enabled = !a.translator.saving,
+                    modifier = modifier.widthIn(max = 260.dp),
+                ) { host.open = if (host.open == "translator") null else "translator" }
+                AnchoredMenu(
+                    host.open == "translator",
+                    onDismiss = { if (host.open == "translator") host.open = null },
+                    title = stringResource(R.string.translator_title),
+                ) { first ->
+                    if (appId != null) {
+                        MenuItem(
+                            stringResource(R.string.comp_game_use_general),
+                            checked = selectedOverride == null,
+                            detail = generalLabel,
+                            focusRequester = first,
+                        ) {
+                            host.open = null
+                            a.translator.onGameEngine(appId, null)
+                        }
+                    }
+                    MenuItem(
+                        stringResource(R.string.translator_fex),
+                        checked = selectedOverride == com.droiddeck.launcher.core.TranslationEngine.FEX.id,
+                        focusRequester = if (appId == null) first else null,
+                    ) {
+                        host.open = null
+                        if (appId == null) a.translator.onEngine(com.droiddeck.launcher.core.TranslationEngine.FEX.id)
+                        else a.translator.onGameEngine(appId, com.droiddeck.launcher.core.TranslationEngine.FEX.id)
+                    }
+                    MenuItem(
+                        stringResource(R.string.translator_hex),
+                        checked = selectedOverride == com.droiddeck.launcher.core.TranslationEngine.HEX.id,
+                        detail = stringResource(R.string.translator_hex_note),
+                    ) {
+                        host.open = null
+                        if (appId == null) a.translator.onEngine(com.droiddeck.launcher.core.TranslationEngine.HEX.id)
+                        else a.translator.onGameEngine(appId, com.droiddeck.launcher.core.TranslationEngine.HEX.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TranslatorRestartDialog(
+    gameName: String,
+    engineLabel: String,
+    onRestart: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    GlideAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.translator_restart_title)) },
+        text = { Text(stringResource(R.string.translator_restart_body, gameName, engineLabel)) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onRestart,
+                modifier = Modifier.focusGlide(CircleShape),
+            ) {
+                Text(stringResource(R.string.translator_restart_now))
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.focusGlide(CircleShape),
+            ) {
+                Text(stringResource(R.string.translator_restart_later))
+            }
+        },
+    )
+}
+
+@Composable
 private fun DrawerFexPresetRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
     val appId = a.selectedGameProfileId
     val profile = a.selectedGameProfile?.takeIf { it.appId == appId }
@@ -2415,6 +2530,13 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = if (hasOverrides) 5.dp else 0.dp),
             )
+            if (!profile.translator.inherited) {
+                val label = stringResource(
+                    if (com.droiddeck.launcher.core.TranslationEngine.fromId(profile.translator.value) == com.droiddeck.launcher.core.TranslationEngine.HEX)
+                        R.string.translator_hex_short else R.string.translator_fex,
+                )
+                ProfileSummaryRow(stringResource(R.string.translator_title), label)
+            }
             if (!profile.fexPreset.inherited) {
                 ProfileSummaryRow(stringResource(R.string.comp_game_fex), fexProfileLabel(profile.fexPreset))
             }

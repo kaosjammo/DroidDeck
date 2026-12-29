@@ -1,0 +1,302 @@
+#!/usr/bin/python3
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HEX_DIR = "/usr/local/lib/droiddeck-hex"
+HEX_DLL = "hex.dll"
+FEX_DLL = "libarm64ecfex.dll"
+TRANSLATOR_KEY = "DROIDDECK_TRANSLATOR"
+HEX_MARKER = ".droiddeck-translator-hex"
+HEX_CACHE_REL = "drive_c/users/steamuser/AppData/Local/hex-cache"
+HEX_CACHE_WIN = r"C:\users\steamuser\AppData\Local\hex-cache"
+WOW64_SECTION_HEADER = r"[Software\\Microsoft\\Wow64\\amd64]"
+WOW64_SECTION_LOWER = r"software\\microsoft\\wow64\\amd64"
+HEX_DEFAULT_ENV = {
+    "HEX_ENGINE": "v2",
+    "HEX_CACHE": "1",
+    "HEX_CODE_CACHE_MB": "64",
+}
+
+
+class HexLaunchError(RuntimeError):
+    pass
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for chunk in iter(lambda: source.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_staged_dll(hex_dir, pe):
+    dll = Path(hex_dir) / HEX_DLL
+    if not dll.is_file() or dll.stat().st_size == 0:
+        raise HexLaunchError("HEX translator binary is missing (%s)" % dll)
+    machine = pe["pe_machine"](str(dll))
+    if machine != 0x8664 or not pe["pe_has_arm64ec_metadata"](str(dll)):
+        raise HexLaunchError("HEX translator binary is invalid (expected AMD64 PE32+ with CHPE v2 metadata)")
+    actual = sha256_file(dll)
+    digest_file = Path(hex_dir) / (HEX_DLL + ".sha256")
+    if digest_file.is_file():
+        expected = digest_file.read_text(encoding="ascii", errors="replace").strip().split()[0].lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected) or actual != expected:
+            raise HexLaunchError("HEX translator binary checksum mismatch")
+    return dll, actual
+
+
+def check_target_arch(exe, pe):
+    if not exe or not os.path.isfile(exe):
+        return
+    machine = pe["pe_machine"](exe)
+    if machine == 0x14C:
+        raise HexLaunchError(
+            "HEX supports 64-bit x86-64 Windows executables only; %s is 32-bit x86" % os.path.basename(exe)
+        )
+
+
+def copy_atomic(source, target):
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file() and not target.is_symlink() and sha256_file(target) == sha256_file(source):
+        return False
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".", suffix=".dd-hex")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as dst, open(source, "rb") as src:
+            shutil.copyfileobj(src, dst, 1 << 20)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return True
+
+
+def read_wow64_amd64(system_reg):
+    path = Path(system_reg)
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    inside = False
+    value = None
+    for line in text.splitlines():
+        if line.startswith("["):
+            end = line.find("]")
+            section = line[1:end].lower() if end > 1 else ""
+            inside = section == WOW64_SECTION_LOWER
+            continue
+        if inside and line.startswith("@="):
+            raw = line[2:].strip()
+            if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+                value = raw[1:-1]
+    return value
+
+
+def set_wow64_amd64(system_reg, dll_name):
+    path = Path(system_reg)
+    if not path.is_file():
+        return False
+    lines = path.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
+    target_line = '@="%s"\n' % dll_name
+    out = []
+    inside = False
+    section_found = False
+    wrote_in_section = False
+    changed = False
+    for line in lines:
+        if line.startswith("["):
+            if inside and not wrote_in_section:
+                out.append(target_line)
+                changed = True
+            end = line.find("]")
+            section = line[1:end].lower() if end > 1 else ""
+            inside = section == WOW64_SECTION_LOWER
+            if inside:
+                section_found = True
+                wrote_in_section = False
+            out.append(line)
+            continue
+        if inside and line.startswith("@="):
+            if not wrote_in_section:
+                if line != target_line:
+                    changed = True
+                out.append(target_line)
+                wrote_in_section = True
+            else:
+                changed = True
+            continue
+        out.append(line)
+    if inside and not wrote_in_section:
+        out.append(target_line)
+        changed = True
+    if not section_found:
+        if out and not out[-1].endswith("\n"):
+            out[-1] += "\n"
+        out.append("\n%s %d\n%s" % (WOW64_SECTION_HEADER, int(time.time()), target_line))
+        changed = True
+    if not changed:
+        return True
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".dd-hex")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as handle:
+            handle.write("".join(out))
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            shutil.copymode(path, tmp)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return True
+
+
+def bootstrap_prefix(command, env):
+    # Native ARM64 reg.exe initializes a fresh prefix without executing guest x86-64 code.
+    bootstrap_env = dict(env)
+    bootstrap_env["HODLL64"] = HEX_DLL
+    try:
+        result = subprocess.run(
+            [
+                command[0],
+                "runinprefix",
+                "reg.exe",
+                "add",
+                r"HKLM\Software\Microsoft\Wow64\amd64",
+                "/ve",
+                "/t",
+                "REG_SZ",
+                "/d",
+                HEX_DLL,
+                "/f",
+                "/reg:64",
+            ],
+            env=bootstrap_env,
+            check=False,
+        )
+    except OSError as error:
+        raise HexLaunchError("failed to initialize Wine prefix for HEX (%s)" % error) from error
+    if result.returncode != 0:
+        raise HexLaunchError("Wine prefix initialization for HEX exited with status %d" % result.returncode)
+
+
+def append_loaddll(winedebug):
+    if not winedebug:
+        return "+loaddll"
+    parts = [part.strip() for part in winedebug.split(",") if part.strip()]
+    if "+loaddll" not in parts:
+        parts.append("+loaddll")
+    return ",".join(parts)
+
+
+def prepare_hex(prefix_path, command, env, *, pe, lock_fn, settled_fn, resolve_exe, hex_dir=HEX_DIR):
+    dll, expected_sha = verify_staged_dll(hex_dir, pe)
+    if len(command) > 2:
+        check_target_arch(resolve_exe(command[2]), pe)
+
+    result = {key: value for key, value in env.items() if not key.startswith("FEX_")}
+    for key, value in HEX_DEFAULT_ENV.items():
+        result.setdefault(key, value)
+    result.setdefault("HEX_CACHE_DIR", HEX_CACHE_WIN)
+    result["HODLL64"] = HEX_DLL
+    result[TRANSLATOR_KEY] = "hex"
+    if result.get("DROIDDECK_HEX_VERIFY") == "1":
+        result["WINEDEBUG"] = append_loaddll(result.get("WINEDEBUG", ""))
+
+    if not prefix_path:
+        raise HexLaunchError("HEX requires a Wine prefix (STEAM_COMPAT_DATA_PATH is unset)")
+
+    pfx = Path(prefix_path) / "pfx"
+    system_reg = pfx / "system.reg"
+    if not system_reg.is_file():
+        bootstrap_prefix(command, result)
+    if not system_reg.is_file():
+        raise HexLaunchError("Wine prefix system.reg missing after initialization")
+
+    lock = lock_fn(prefix_path)
+    try:
+        if not settled_fn(pfx):
+            raise HexLaunchError("Wine prefix registry is awaiting repair; refusing to fall back to FEX")
+        dst = pfx / "drive_c/windows/system32" / HEX_DLL
+        copy_atomic(dll, dst)
+        if sha256_file(dst) != expected_sha:
+            raise HexLaunchError("staged system32/hex.dll checksum verification failed")
+        if not set_wow64_amd64(system_reg, HEX_DLL) or read_wow64_amd64(system_reg) != HEX_DLL:
+            raise HexLaunchError("could not set HKLM\\Software\\Microsoft\\Wow64\\amd64 to hex.dll")
+        (pfx / HEX_CACHE_REL).mkdir(parents=True, exist_ok=True)
+        (pfx / HEX_MARKER).write_text(expected_sha + "\n", encoding="ascii")
+    except OSError as error:
+        raise HexLaunchError("could not prepare Wine prefix for HEX (%s)" % error) from error
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+    print(
+        "droiddeck-hex-env: HEX ready (engine=%s, cache=%s, budget=%sMB, dll=%s)"
+        % (result["HEX_ENGINE"], result["HEX_CACHE"], result["HEX_CODE_CACHE_MB"], expected_sha[:12]),
+        file=sys.stderr,
+    )
+    return result
+
+
+def restore_fex(prefix_path, env, *, lock_fn, settled_fn):
+    result = dict(env)
+    if result.get("HODLL64", "").lower() == HEX_DLL:
+        result.pop("HODLL64", None)
+    if not prefix_path:
+        return result
+    pfx = Path(prefix_path) / "pfx"
+    system_reg = pfx / "system.reg"
+    marker = pfx / HEX_MARKER
+    if not system_reg.is_file():
+        return result
+    if not marker.is_file() and (read_wow64_amd64(system_reg) or "").lower() != HEX_DLL:
+        return result
+    lock = lock_fn(prefix_path)
+    try:
+        if settled_fn(pfx):
+            set_wow64_amd64(system_reg, FEX_DLL)
+            marker.unlink(missing_ok=True)
+            print("droiddeck-hex-env: restored prefix ARM64EC emulator to %s" % FEX_DLL, file=sys.stderr)
+    except OSError as error:
+        print("droiddeck-hex-env: could not restore FEX in prefix (%s)" % error, file=sys.stderr)
+    finally:
+        if lock is not None:
+            os.close(lock)
+    return result
+
+
+def prepare(prefix_path, command, env, *, pe, lock_fn, settled_fn, resolve_exe, hex_dir=HEX_DIR):
+    verb = command[1] if len(command) > 1 else ""
+    if verb not in ("waitforexitandrun", "run"):
+        return env
+    raw = env.get(TRANSLATOR_KEY)
+    if verb == "run" and raw is None:
+        return env
+    translator = (raw or "fex").strip().lower()
+    if translator == "hex":
+        return prepare_hex(
+            prefix_path,
+            command,
+            env,
+            pe=pe,
+            lock_fn=lock_fn,
+            settled_fn=settled_fn,
+            resolve_exe=resolve_exe,
+            hex_dir=hex_dir,
+        )
+    return restore_fex(prefix_path, env, lock_fn=lock_fn, settled_fn=settled_fn)

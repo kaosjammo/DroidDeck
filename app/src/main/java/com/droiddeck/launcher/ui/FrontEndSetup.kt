@@ -1273,11 +1273,13 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val current = state.config
     val noSteam = state.noSteam
     val fex = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameFexPreset(it, scope) }.getOrNull() }
+    val translator = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameTranslator(it, scope) }.getOrNull() }
     val sync = current?.let { runCatching { com.droiddeck.launcher.core.GameEnvironment.gameSync(it, scope) }.getOrNull() }
     val ready = current != null && !state.saving
     val launcher = game.library == com.droiddeck.launcher.frontend.Library.EPIC_LAUNCHER
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) = state.save(change)
     val key = GAME_SETTINGS_MENU
+    val translatorKey = "game-settings-translator"
     val fexKey = "game-settings-fex"
     val syncKey = "game-settings-sync"
     val syncLabels = mapOf(
@@ -1289,6 +1291,11 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val appSync = syncLabels[com.droiddeck.launcher.session.SessionPrefs.syncBackend(appContext)]
     val useDefault = stringResource(R.string.comp_game_use_general)
     val generalFex = com.droiddeck.launcher.core.FexPreset.byId(com.droiddeck.launcher.session.SessionPrefs.fexPreset(appContext))
+    val generalTranslator = com.droiddeck.launcher.core.TranslationEngine.fromId(com.droiddeck.launcher.session.SessionPrefs.translator(appContext))
+    val generalTranslatorLabel = stringResource(
+        if (generalTranslator == com.droiddeck.launcher.core.TranslationEngine.HEX) R.string.translator_hex_short
+        else R.string.translator_fex,
+    )
     val custom = stringResource(R.string.comp_game_fex_custom)
     val customSync = stringResource(R.string.game_sync_custom)
     val resetDone = stringResource(R.string.comp_game_reset_done, game.name)
@@ -1400,6 +1407,15 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
             trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
         ) { host.open = resKey }
         if (!launcher) {
+            MenuItem(
+                stringResource(R.string.translator_title), checked = false, enabled = ready,
+                detail = when (translator) {
+                    null -> "$useDefault · $generalTranslatorLabel"
+                    com.droiddeck.launcher.core.TranslationEngine.HEX.id -> stringResource(R.string.translator_hex)
+                    else -> stringResource(R.string.translator_fex)
+                },
+                trailing = { Text("›", fontSize = 16.sp, color = colors.onSurfaceVariant) },
+            ) { host.open = translatorKey }
             val chosen = com.droiddeck.launcher.core.FexPreset.all.firstOrNull { it.id == fex }
             MenuItem(
                 stringResource(R.string.fex_preset_title), checked = false, enabled = ready,
@@ -1575,6 +1591,25 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         },
         onDismiss = { editResolution = false },
     )
+    AnchoredMenu(host.open == translatorKey, onDismiss = { if (host.open == translatorKey) host.open = null }, title = stringResource(R.string.translator_title)) { first ->
+        MenuItem(useDefault, checked = translator == null, enabled = ready, detail = generalTranslatorLabel, focusRequester = first) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameTranslator(it, scope, null) }
+        }
+        MenuItem(stringResource(R.string.translator_fex), checked = translator == com.droiddeck.launcher.core.TranslationEngine.FEX.id, enabled = ready) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameTranslator(it, scope, com.droiddeck.launcher.core.TranslationEngine.FEX.id) }
+        }
+        MenuItem(
+            stringResource(R.string.translator_hex),
+            checked = translator == com.droiddeck.launcher.core.TranslationEngine.HEX.id,
+            enabled = ready,
+            detail = stringResource(R.string.translator_hex_note),
+        ) {
+            host.open = key
+            save { com.droiddeck.launcher.session.GameEnvironmentStore.setGameTranslator(it, scope, com.droiddeck.launcher.core.TranslationEngine.HEX.id) }
+        }
+    }
     AnchoredMenu(host.open == fexKey, onDismiss = { if (host.open == fexKey) host.open = null }, title = stringResource(R.string.fex_preset_title)) { first ->
         MenuItem(useDefault, checked = fex == null, enabled = ready, detail = stringResource(generalFex.label), focusRequester = first) {
             host.open = key

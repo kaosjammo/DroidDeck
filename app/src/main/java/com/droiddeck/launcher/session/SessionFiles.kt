@@ -92,6 +92,7 @@ object SessionFiles {
         AddonPack.ROCKSTAR to "usr/local/lib/droiddeck-rockstar",
         AddonPack.EPIC to "usr/local/lib/droiddeck-epic",
         AddonPack.DIRT to "usr/local/lib/droiddeck-dirt",
+        AddonPack.HEX to "usr/local/lib/droiddeck-hex",
     )
 
     /** Fetches the Ubisoft pack and, once it lands, stages the service so a running session gets it without restarting. */
@@ -103,6 +104,8 @@ object SessionFiles {
 
     /** The DiRT 3 / DiRT Showdown ws2_32 stand-in; droiddeck-game-env applies it only when it is staged. */
     fun ensureDirtStandIn(context: Context) = ensureStoreService(context, AddonPack.DIRT)
+
+    fun ensureHex(context: Context) = ensureStoreService(context, AddonPack.HEX)
 
     private fun ensureStoreService(context: Context, pack: AddonPack) {
         pack.ensure(context) { app ->
@@ -175,6 +178,7 @@ object SessionFiles {
         runCatching { MacGames.stage(context, root) }.onFailure { Log.w(TAG, "Machlator runtime not staged", it) }
         val files = arrayOf(
             "usr/local/bin/droiddeck-game-env" to "usr/local/bin/droiddeck-game-env",
+            "usr/local/bin/droiddeck-hex-env" to "usr/local/bin/droiddeck-hex-env",
             "usr/local/bin/droiddeck-anticheat-scan" to "usr/local/bin/droiddeck-anticheat-scan",
             "usr/local/bin/droiddeck-game-debug" to "usr/local/bin/droiddeck-game-debug",
             "usr/local/bin/droiddeck-game-gpu" to "usr/local/bin/droiddeck-game-gpu",

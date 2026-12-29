@@ -33,6 +33,7 @@ LOCALE_KEYS = ("LANG", "DROIDDECK_LOCALE")
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
 PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SEMPOOL")
 GAME_DEBUG = runpy.run_path(str(Path(__file__).with_name("droiddeck-game-debug")))
+HEX_ENV = runpy.run_path(str(Path(__file__).with_name("droiddeck-hex-env")))
 game_debug_channels = GAME_DEBUG["game_debug_channels"]
 apply_game_debug_logs = GAME_DEBUG["apply_game_debug_logs"]
 session_debug_dir = GAME_DEBUG["session_debug_dir"]
@@ -3696,14 +3697,39 @@ def launch_settings(app_id, config, command, env, hidden=()):
     own = sorted(game.items()) if isinstance(game, dict) else []
     settings = " ".join(name + " unset" if value is None else "%s=%s" % (name, shown_value(name, value))
                         for name, value in own)
-    fex = " ".join("%s=%s" % (name, shown_value(name, value)) for name, value in sorted(env.items())
-                   if name.startswith("FEX_"))
+    translator = (env.get("DROIDDECK_TRANSLATOR") or "fex").strip().lower()
+    if translator == "hex":
+        hex_vars = " ".join(
+            "%s=%s" % (name, shown_value(name, value))
+            for name, value in sorted(env.items())
+            if name == "HODLL64" or name.startswith("HEX_")
+        )
+        engine_line = "game %s translator: hex (%s)" % (app_id, hex_vars or "defaults")
+    else:
+        fex = " ".join("%s=%s" % (name, shown_value(name, value)) for name, value in sorted(env.items())
+                       if name.startswith("FEX_"))
+        engine_line = "game %s FEX: %s" % (app_id, fex or "FEX defaults")
     return [
         "game %s settings: %s" % (app_id, settings or "none"),
         "game %s tool: %s" % (app_id, command[0]),
         "game %s launch: %s" % (app_id, shown_arguments(command[2:], hidden) or "none"),
-        "game %s FEX: %s" % (app_id, fex or "FEX defaults"),
+        engine_line,
     ]
+
+
+def prepare_translator(prefix_path, command, env):
+    verb = command[1] if len(command) > 1 else ""
+    if verb not in ("waitforexitandrun", "run"):
+        return env
+    return HEX_ENV["prepare"](
+        prefix_path,
+        command,
+        env,
+        pe=PE,
+        lock_fn=prefix_lock,
+        settled_fn=registry_settled,
+        resolve_exe=store_game_exe,
+    )
 
 
 def diagnostic_game_event(event, app_id, values=None):
@@ -4091,7 +4117,7 @@ def main():
                 if "vblank_mode" in config.get("shared", {}):
                     fixes.pop("vblank_mode", None)
                 env = apply_config(env, launch_config, app_id, fixes)
-            note = mono_code_tracking(command[2], env) if len(command) > 2 else None
+            note = mono_code_tracking(command[2], env) if len(command) > 2 and (env.get("DROIDDECK_TRANSLATOR") or "fex").strip().lower() != "hex" else None
             if note:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             note = keyboard_helper_off(env)
@@ -4141,6 +4167,12 @@ def main():
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
         command = offline_without_anticheat(command, env)
+    try:
+        env = prepare_translator(env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/"), command, env)
+    except RuntimeError as error:
+        print("droiddeck-game-env: %s" % error, file=sys.stderr)
+        return 1
+    if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
         for line in launch_settings(app_id, launch_config if launch_config_valid else None, command, env, companion_args):
             print("droiddeck-game-env: " + line, file=sys.stderr)
     env = game_logs(command, env, app_id)

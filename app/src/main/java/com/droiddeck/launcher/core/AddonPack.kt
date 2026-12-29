@@ -212,5 +212,8 @@ internal class AddonPack(
         /** The Machlator runtime for macOS arm64 games (tools/packs/machlator), staged by MacGames. */
         val MACHLATOR = AddonPack("machlator", BuildConfig.PACK_MACHLATOR_SHA256, BuildConfig.PACK_MACHLATOR_SIZE,
             listOf("version", "machlator"))
+        @JvmField
+        val HEX = AddonPack("hex", BuildConfig.PACK_HEX_SHA256, BuildConfig.PACK_HEX_SIZE,
+            listOf("hex.dll", "hex.dll.sha256", "version"))
     }
 }

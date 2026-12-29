@@ -78,6 +78,13 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
+    fun setGameTranslator(context: Context, scope: String, engine: String?): GameEnvironment.Config {
+        val config = GameEnvironment.withGameTranslator(read(context), scope, engine)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
     fun setGameSync(context: Context, scope: String, backend: String?): GameEnvironment.Config {
         val config = GameEnvironment.withGameSync(read(context), scope, backend)
         save(context, config)
@@ -135,7 +142,13 @@ object GameEnvironmentStore {
     ) {
         publishGameCores(context)
         val stored = config ?: read(context)
-        val resolved = GameEnvironment.withKnownGames(stored).copy(shared = GameEnvironment.defaults(SessionPrefs.fexPreset(context), SessionPrefs.forceSsbs(context)) + stored.shared)
+        val resolved = GameEnvironment.withKnownGames(stored).copy(
+            shared = GameEnvironment.defaults(
+                SessionPrefs.fexPreset(context),
+                SessionPrefs.forceSsbs(context),
+                SessionPrefs.translator(context),
+            ) + stored.shared,
+        )
         val json = encode(resolved)
         val dxvk = TextureFiltering.dxvkOptions(
             SessionPrefs.textureAnisotropy(context), SessionPrefs.textureLodBias(context),
