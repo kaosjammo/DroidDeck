@@ -309,7 +309,6 @@ class DrawerActions(
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
     val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
-    val translator: TranslatorDrawerState = TranslatorDrawerState(),
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
     val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
@@ -515,7 +514,10 @@ class DrawerActions(
     val defaultProtonId: String? = null,
     val onDefaultProton: (protonId: String) -> Unit = {},
     val onGameProton: (appId: Long, protonId: String?) -> Unit = { _, _ -> },
-)
+) {
+    // Keep out of primary constructor: DrawerActions is near the JVM/DEX 255-slot cap.
+    var translator: TranslatorDrawerState = TranslatorDrawerState()
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable

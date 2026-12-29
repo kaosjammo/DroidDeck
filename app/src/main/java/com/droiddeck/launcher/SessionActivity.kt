@@ -2388,12 +2388,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onPen = menuOnPen,
             onPenPalm = menuOnPenPalm,
             fexPreset = fexPreset,
-            translator = com.droiddeck.launcher.ui.TranslatorDrawerState(
-                engine = translator,
-                saving = drawerGameTranslatorSaving,
-                onEngine = menuOnTranslator,
-                onGameEngine = ::setDrawerGameTranslator,
-            ),
             secondScreenMode = secondScreenMode,
             secondScreenNone = !bottomOutputActive && !dockDrawer(),
             dualScreenMode = dualScreenSessionMode,
@@ -2630,7 +2624,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             defaultProtonId = drawerDefaultProton,
             onDefaultProton = ::chooseDrawerDefaultProton,
             onGameProton = ::setDrawerGameProton,
-        ))
+        ).apply {
+            translator = com.droiddeck.launcher.ui.TranslatorDrawerState(
+                engine = this@SessionActivity.translator,
+                saving = drawerGameTranslatorSaving,
+                onEngine = menuOnTranslator,
+                onGameEngine = ::setDrawerGameTranslator,
+            )
+        })
     }
 
     private fun editUpscaler(m: Int, effectsEditorTarget: String?, effectsEditorProfileId: String?) {
