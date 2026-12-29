@@ -686,7 +686,7 @@ internal fun ProtonOptions(
         SegmentedTabs(
             listOf(
                 com.droiddeck.launcher.core.TranslationEngine.FEX.id to stringResource(R.string.translator_fex),
-                com.droiddeck.launcher.core.TranslationEngine.HEX.id to stringResource(R.string.translator_hex),
+                com.droiddeck.launcher.core.TranslationEngine.HEX.id to stringResource(R.string.translator_hex_short),
             ),
             selectedTranslator.id,
         ) { id -> host.open = null; onTranslator(id) }
