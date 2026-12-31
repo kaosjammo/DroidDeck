@@ -75,6 +75,7 @@
     "inputs": [
       "tools/components/recipes/x86-preloads.sh",
       "tools/linuxfs/build-x86-preloads.sh",
+      "tools/linuxfs/noexec-cache",
       "tools/linuxfs/preload",
       "tools/linuxfs/fex"
     ],
@@ -92,6 +93,7 @@
       "app/src/main/cpp/fakeinput_steam.cpp",
       "app/src/main/cpp/adrenotools/src/hook/kgsl.h",
       "app/src/main/cpp/venc/venc_proto.h",
+      "tools/linuxfs/noexec-cache",
       "tools/linuxfs/preload",
       "tools/quest/kgsl_compat.c",
       "tools/quest/kgsl_compat.h",
@@ -208,6 +210,7 @@
       "app/src/main/cpp/fakeinput_steam.cpp",
       "app/src/main/cpp/adrenotools/src/hook/kgsl.h",
       "app/src/main/cpp/venc/venc_proto.h",
+      "tools/linuxfs/noexec-cache",
       "tools/linuxfs/preload",
       "tools/quest/kgsl_compat.c",
       "tools/quest/kgsl_compat.h",
@@ -215,7 +218,6 @@
       "tools/linuxfs/ssbs",
       "tools/linuxfs/clipboard",
       "tools/linuxfs/log-writer",
-      "tools/linuxfs/noexec-cache",
       "tools/nativeguest"
     ],
     "snapshot_outputs": [

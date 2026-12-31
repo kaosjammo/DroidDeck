@@ -582,9 +582,11 @@ static int run_single(const char *path, int mode) {
 #if defined(__x86_64__)
       unsigned char patch[6] = {0xb8, 88, 0, 0, 0, 0xc3};
       memcpy(p, patch, sizeof patch);
+      __builtin___clear_cache((char *)p, (char *)p + sizeof patch);
 #elif defined(__aarch64__)
       uint32_t patch[2] = {0x52800b00u, 0xd65f03c0u};
       memcpy(p, patch, sizeof patch);
+      __builtin___clear_cache((char *)p, (char *)p + sizeof patch);
 #endif
     }
     if (mprotect(p, size, PROT_READ | PROT_EXEC) != 0) {
@@ -657,9 +659,11 @@ static int run_multi(const char *path, int nproc, int test_cow) {
 #if defined(__x86_64__)
         unsigned char patch[6] = {0xb8, 99, 0, 0, 0, 0xc3};
         memcpy(p, patch, sizeof patch);
+        __builtin___clear_cache((char *)p, (char *)p + sizeof patch);
 #elif defined(__aarch64__)
         uint32_t patch[2] = {0x52800c60u, 0xd65f03c0u};
         memcpy(p, patch, sizeof patch);
+        __builtin___clear_cache((char *)p, (char *)p + sizeof patch);
 #endif
         if (mprotect(p, page, PROT_READ | PROT_EXEC) != 0) _exit(17);
         after_v = ((int (*)(void))p)();
@@ -717,12 +721,33 @@ static int run_multi(const char *path, int nproc, int test_cow) {
   return 0;
 }
 
+static int run_mmap_flags(const char *path, int map_flags, size_t extra_pages) {
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return 2;
+  struct stat st;
+  if (fstat(fd, &st) != 0) return 3;
+  size_t size = (size_t)((st.st_size + (off_t)page - 1) & ~((off_t)page - 1)) + extra_pages * page;
+  void *p = mmap(NULL, size, PROT_READ | PROT_EXEC, map_flags, fd, 0);
+  if (p == MAP_FAILED) {
+    printf("err %d\n", errno);
+    close(fd);
+    return 0;
+  }
+  printf("ok %d\n", ((int (*)(void))p)());
+  munmap(p, size);
+  close(fd);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   if (!strcmp(argv[1], "multi")) return run_multi(argv[2], atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 0);
   if (!strcmp(argv[1], "single")) return run_single(argv[2], 0);
   if (!strcmp(argv[1], "dirty")) return run_single(argv[2], 1);
   if (!strcmp(argv[1], "mmap")) return run_single(argv[2], 2);
+  if (!strcmp(argv[1], "mmap_shared_validate")) return run_mmap_flags(argv[2], 0x03, 0);
+  if (!strcmp(argv[1], "mmap_past_eof")) return run_mmap_flags(argv[2], MAP_PRIVATE, 2);
   return 2;
 }
 """
@@ -806,13 +831,15 @@ class NoexecSharedMemfdCacheTest(unittest.TestCase):
                 proc.kill()
                 proc.wait()
 
-    def base_env(self, sock=None, force_mprotect=True, eacces_ino=None):
+    def base_env(self, sock=None, force_mprotect=True, eacces_ino=None, skip_st_noexec=False):
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DROIDDECK_NOEXEC_CACHE_SOCK")}
         env["LD_PRELOAD"] = f"{self.lib}:{self.shim}"
         if force_mprotect:
             env["DD_FORCE_MPROTECT_EACCES"] = "1"
         if eacces_ino is not None:
             env["DD_EACCES_INO"] = str(eacces_ino)
+        if skip_st_noexec:
+            env["DD_NOEXEC_TEST_SKIP_ST_NOEXEC"] = "1"
         if sock is not None:
             env["DROIDDECK_NOEXEC_CACHE_SOCK"] = sock
         return env
@@ -909,11 +936,20 @@ class NoexecSharedMemfdCacheTest(unittest.TestCase):
             make_code_image(p, pages=4, ret_val=val)
             imgs.append((p, val))
 
+        # Without ST_NOEXEC (and without test bypass), direct mmap must keep EACCES.
+        p0, _ = imgs[0]
+        out_no_st = subprocess.run(
+            [str(self.harness), "mmap", str(p0)],
+            env=self.base_env(sock=sock, force_mprotect=False, eacces_ino=p0.stat().st_ino, skip_st_noexec=False),
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(out_no_st, "err 13")
+
         for p, val in imgs:
             ino = p.stat().st_ino
             out = subprocess.run(
                 [str(self.harness), "mmap", str(p)],
-                env=self.base_env(sock=sock, force_mprotect=False, eacces_ino=ino),
+                env=self.base_env(sock=sock, force_mprotect=False, eacces_ino=ino, skip_st_noexec=True),
                 capture_output=True, text=True, check=True,
             ).stdout.strip()
             self.assertEqual(out, f"ok {val} {val} fd_delta 0")
@@ -921,6 +957,107 @@ class NoexecSharedMemfdCacheTest(unittest.TestCase):
         # Eviction must keep daemon FD count bounded to <= 2 cached memfds + listen + stdio.
         daemon_fds = len(os.listdir(f"/proc/{daemon.pid}/fd"))
         self.assertLessEqual(daemon_fds, 8)
+
+    def test_abstract_socket_8_process_pss_and_hardening_rejections(self):
+        import socket as pysock
+        import struct
+        import time
+
+        # 1. Abstract socket (@dd-noexec-*) achieves full 8-process PSS sharing.
+        img = self.tmp / "abstract_4m.dll"
+        make_code_image(img, pages=1024, ret_val=42)
+        sock = f"@dd-noexec-pss-{os.getpid()}"
+        self.start_daemon(sock)
+        cached = subprocess.run(
+            [str(self.harness), "multi", str(img), "8", "1"],
+            env=self.base_env(sock=sock),
+            capture_output=True, text=True, check=True, timeout=30,
+        ).stdout.strip().split()
+        cached_pss, cached_shc, cached_shd, cached_cow = int(cached[1]), int(cached[3]), int(cached[5]), int(cached[9])
+        self.assertEqual(cached_cow, 1)
+        self.assertLess(cached_pss, 9000)
+        self.assertGreater(cached_shc + cached_shd, 28000)
+
+        # 2. MAP_SHARED_VALIDATE (0x03) must NOT be intercepted by dd_noexec_mmap_cached.
+        small = self.tmp / "small.dll"
+        make_code_image(small, pages=2, ret_val=42)
+        ino = small.stat().st_ino
+        out_sv = subprocess.run(
+            [str(self.harness), "mmap_shared_validate", str(small)],
+            env=self.base_env(sock=sock, force_mprotect=False, eacces_ino=ino, skip_st_noexec=True),
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(out_sv, "err 13")
+
+        # 3. Past-EOF mapping (file_size + 2 pages) must be rejected by both client & daemon.
+        out_eof = subprocess.run(
+            [str(self.harness), "mmap_past_eof", str(small)],
+            env=self.base_env(sock=sock, force_mprotect=False, eacces_ino=ino, skip_st_noexec=True),
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(out_eof, "err 13")
+
+        # Direct daemon protocol probe: past-EOF length returns EINVAL (22) with no memfd.
+        st = small.stat()
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        req = struct.pack(
+            "<IIQQQqqQQ",
+            0x4345584e, 1, st.st_dev, st.st_ino, st.st_size,
+            st.st_mtime_ns // 1_000_000_000, st.st_mtime_ns % 1_000_000_000,
+            0, st.st_size + page_size,
+        )
+        with pysock.socket(pysock.AF_UNIX, pysock.SOCK_STREAM) as cli, open(small, "rb") as f:
+            cli.connect("\0" + sock[1:])
+            cli.sendmsg([req], [(pysock.SOL_SOCKET, pysock.SCM_RIGHTS, struct.pack("i", f.fileno()))])
+            data, anc, _, _ = cli.recvmsg(64, 64)
+        magic, status, length = struct.unpack("<IIQ", data)
+        self.assertEqual(magic, 0x4345584e)
+        self.assertEqual(status, 22)  # EINVAL
+        self.assertEqual(length, 0)
+        self.assertEqual(anc, [])
+
+        # 4. Trickle-DoS client sending 1 byte per 80ms is dropped within total deadline (~200ms).
+        t0 = time.monotonic()
+        with pysock.socket(pysock.AF_UNIX, pysock.SOCK_STREAM) as trickle:
+            trickle.connect("\0" + sock[1:])
+            trickle.settimeout(1.0)
+            for b in req[:10]:
+                try:
+                    trickle.sendall(bytes([b]))
+                except OSError:
+                    break
+                time.sleep(0.08)
+        self.assertLess(time.monotonic() - t0, 1.0)
+        # Daemon remains immediately responsive after dropping trickle client.
+        out_ok = subprocess.run(
+            [str(self.harness), "single", str(small)],
+            env=self.base_env(sock=sock),
+            capture_output=True, text=True, check=True, timeout=5,
+        ).stdout.strip()
+        self.assertEqual(out_ok, "ok 42 42 fd_delta 0")
+
+        # 5. Daemon refuses to unlink non-socket files or symlinks.
+        regular = self.tmp / "do-not-unlink.txt"
+        regular.write_text("keep-me")
+        res_file = subprocess.run([str(self.daemon), str(regular)], capture_output=True)
+        self.assertNotEqual(res_file.returncode, 0)
+        self.assertEqual(regular.read_text(), "keep-me")
+        symlink = self.tmp / "do-not-unlink.link"
+        os.symlink(regular, symlink)
+        res_link = subprocess.run([str(self.daemon), str(symlink)], capture_output=True)
+        self.assertNotEqual(res_link.returncode, 0)
+        self.assertTrue(symlink.is_symlink())
+
+        # 6. Strict parse_u64 rejects negative and invalid numeric CLI flags.
+        for bad_args in (
+            ("--max-bytes", "-1"),
+            ("--max-entries", "-5"),
+            ("--max-entry-bytes", "abc"),
+            ("--parent-pid", "-1"),
+            ("--parent-pid", "0"),
+        ):
+            res = subprocess.run([str(self.daemon), *bad_args, f"@dd-bad-{os.getpid()}"], capture_output=True)
+            self.assertEqual(res.returncode, 2, f"expected exit 2 for {bad_args}, got {res.returncode}")
 
     def test_fallback_when_socket_absent_killed_or_stalled(self):
         import socket as pysock

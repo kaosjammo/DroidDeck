@@ -2,14 +2,15 @@
 #include "noexec_cache.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
-#include <sys/time.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #define HASH_BUCKETS 1024u
@@ -48,6 +49,78 @@ static volatile sig_atomic_t g_stop = 0;
 static void on_signal(int sig) {
   (void)sig;
   g_stop = 1;
+}
+
+// Direct kernel syscall bypasses libddnatv-hook.so UID translation on getsockopt/geteuid.
+static long kernel_syscall(long nr, long a1, long a2, long a3, long a4, long a5) {
+#if defined(__aarch64__)
+  register long x8 __asm__("x8") = nr;
+  register long x0 __asm__("x0") = a1;
+  register long x1 __asm__("x1") = a2;
+  register long x2 __asm__("x2") = a3;
+  register long x3 __asm__("x3") = a4;
+  register long x4 __asm__("x4") = a5;
+  __asm__ volatile("svc #0"
+                   : "+r"(x0)
+                   : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4)
+                   : "memory");
+  if (x0 < 0 && x0 >= -4095) {
+    errno = (int)(-x0);
+    return -1;
+  }
+  return x0;
+#elif defined(__x86_64__)
+  long ret;
+  register long r10 __asm__("r10") = a4;
+  register long r8 __asm__("r8") = a5;
+  __asm__ volatile("syscall"
+                   : "=a"(ret)
+                   : "a"(nr), "D"(a1), "S"(a2), "d"(a3), "r"(r10), "r"(r8)
+                   : "rcx", "r11", "memory");
+  if (ret < 0 && ret >= -4095) {
+    errno = (int)(-ret);
+    return -1;
+  }
+  return ret;
+#else
+  return syscall(nr, a1, a2, a3, a4, a5);
+#endif
+}
+
+static int create_memfd(const char *name, unsigned int flags) {
+  return (int)syscall(SYS_memfd_create, name, flags);
+}
+
+static int64_t monotonic_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int wait_fd(int fd, short events, int64_t deadline_ms) {
+  for (;;) {
+    int64_t rem = deadline_ms - monotonic_ms();
+    if (rem <= 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    int timeout = rem > (int64_t)INT_MAX ? INT_MAX : (int)rem;
+    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
+    int r = poll(&pfd, 1, timeout);
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (r == 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    if (pfd.revents & (POLLERR | POLLNVAL)) {
+      errno = EIO;
+      return -1;
+    }
+    if (pfd.revents & (events | POLLHUP)) return 0;
+  }
 }
 
 static uint32_t key_hash(const struct cache_key *k) {
@@ -122,7 +195,7 @@ static void cache_destroy(struct cache_table *t) {
 
 static int cache_insert(struct cache_table *t, const struct cache_key *k, int memfd) {
   if (k->length > t->max_bytes || t->max_entries == 0) return -1;
-  while (t->lru_tail && (t->count >= t->max_entries || t->total_bytes + k->length > t->max_bytes)) {
+  while (t->lru_tail && (t->count >= t->max_entries || k->length > t->max_bytes - t->total_bytes)) {
     cache_evict_one(t);
   }
   struct cache_entry *e = calloc(1, sizeof *e);
@@ -139,7 +212,7 @@ static int cache_insert(struct cache_table *t, const struct cache_key *k, int me
 }
 
 static int build_sealed_memfd(int src_fd, const struct cache_key *k) {
-  int mfd = memfd_create("noexec-shared", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  int mfd = create_memfd("noexec-shared", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (mfd < 0) return -1;
   if (ftruncate(mfd, (off_t)k->length) != 0) {
     int err = errno;
@@ -166,9 +239,9 @@ static int build_sealed_memfd(int src_fd, const struct cache_key *k) {
     size_t off = 0;
     while (off < (size_t)r) {
       ssize_t w = write(mfd, buf + off, (size_t)r - off);
-      if (w < 0) {
-        if (errno == EINTR) continue;
-        int err = errno;
+      if (w <= 0) {
+        if (w < 0 && errno == EINTR) continue;
+        int err = (w < 0 && errno) ? errno : EIO;
         close(mfd);
         errno = err;
         return -1;
@@ -199,7 +272,7 @@ static int build_sealed_memfd(int src_fd, const struct cache_key *k) {
   return mfd;
 }
 
-static int recv_req(int cfd, struct dd_noexec_req *req, int *out_fd) {
+static int recv_req(int cfd, struct dd_noexec_req *req, int *out_fd, int64_t deadline) {
   unsigned char *dst = (unsigned char *)req;
   size_t got = 0;
   int received_fd = -1;
@@ -219,6 +292,7 @@ static int recv_req(int cfd, struct dd_noexec_req *req, int *out_fd) {
     ssize_t n = recvmsg(cfd, &msg, MSG_CMSG_CLOEXEC);
     if (n < 0) {
       if (errno == EINTR) continue;
+      if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_fd(cfd, POLLIN, deadline) == 0) continue;
       if (received_fd >= 0) close(received_fd);
       return -1;
     }
@@ -249,7 +323,7 @@ static int recv_req(int cfd, struct dd_noexec_req *req, int *out_fd) {
   return 0;
 }
 
-static void send_resp(int cfd, uint32_t status, uint64_t length, int memfd) {
+static void send_resp(int cfd, uint32_t status, uint64_t length, int memfd, int64_t deadline) {
   struct dd_noexec_resp resp = {DD_NOEXEC_MAGIC, status, length};
   const unsigned char *src = (const unsigned char *)&resp;
   size_t sent = 0;
@@ -278,6 +352,7 @@ static void send_resp(int cfd, uint32_t status, uint64_t length, int memfd) {
     ssize_t n = sendmsg(cfd, &msg, MSG_NOSIGNAL);
     if (n < 0) {
       if (errno == EINTR) continue;
+      if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_fd(cfd, POLLOUT, deadline) == 0) continue;
       return;
     }
     if (n == 0) return;
@@ -286,32 +361,29 @@ static void send_resp(int cfd, uint32_t status, uint64_t length, int memfd) {
   }
 }
 
-static void handle_client(int cfd, struct cache_table *cache, uint64_t page_size) {
+static void handle_client(int cfd, struct cache_table *cache, uint64_t page_size, uid_t self_uid) {
   struct ucred cred;
   socklen_t clen = sizeof cred;
-  if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 || cred.uid != geteuid()) {
+  if (kernel_syscall(SYS_getsockopt, cfd, SOL_SOCKET, SO_PEERCRED, (long)&cred, (long)&clen) != 0 ||
+      clen != sizeof cred || cred.uid != self_uid) {
     return;
   }
-  struct timeval tv;
-  tv.tv_sec = DD_NOEXEC_TIMEOUT_MS / 1000;
-  tv.tv_usec = (DD_NOEXEC_TIMEOUT_MS % 1000) * 1000;
-  setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  int64_t deadline = monotonic_ms() + DD_NOEXEC_TIMEOUT_MS;
 
   struct dd_noexec_req req;
   int src_fd = -1;
-  if (recv_req(cfd, &req, &src_fd) != 0) return;
+  if (recv_req(cfd, &req, &src_fd, deadline) != 0) return;
 
   if (req.magic != DD_NOEXEC_MAGIC || req.version != DD_NOEXEC_VERSION || src_fd < 0) {
     if (src_fd >= 0) close(src_fd);
-    send_resp(cfd, EINVAL, 0, -1);
+    send_resp(cfd, EINVAL, 0, -1, deadline);
     return;
   }
 
   struct stat st;
   if (fstat(src_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
     close(src_fd);
-    send_resp(cfd, EINVAL, 0, -1);
+    send_resp(cfd, EINVAL, 0, -1, deadline);
     return;
   }
 
@@ -320,18 +392,14 @@ static void handle_client(int cfd, struct cache_table *cache, uint64_t page_size
       (int64_t)st.st_mtim.tv_sec != req.mtime_sec ||
       (int64_t)st.st_mtim.tv_nsec != req.mtime_nsec) {
     close(src_fd);
-    send_resp(cfd, ESTALE, 0, -1);
+    send_resp(cfd, ESTALE, 0, -1, deadline);
     return;
   }
 
-  if (req.length == 0 || (req.length & (page_size - 1u)) != 0 ||
-      (req.offset & (page_size - 1u)) != 0 ||
-      req.length > cache->max_entry_bytes ||
-      req.length > (uint64_t)INT64_MAX ||
-      req.offset >= req.file_size ||
-      req.offset > (uint64_t)INT64_MAX - req.length) {
+  if (req.length > cache->max_entry_bytes ||
+      !dd_noexec_bounds_ok(req.file_size, req.offset, req.length, page_size)) {
     close(src_fd);
-    send_resp(cfd, EINVAL, 0, -1);
+    send_resp(cfd, EINVAL, 0, -1, deadline);
     return;
   }
 
@@ -348,7 +416,7 @@ static void handle_client(int cfd, struct cache_table *cache, uint64_t page_size
   struct cache_entry *hit = cache_lookup(cache, &key);
   if (hit) {
     close(src_fd);
-    send_resp(cfd, 0, key.length, hit->memfd);
+    send_resp(cfd, 0, key.length, hit->memfd, deadline);
     return;
   }
 
@@ -356,25 +424,38 @@ static void handle_client(int cfd, struct cache_table *cache, uint64_t page_size
   int build_err = errno;
   close(src_fd);
   if (mfd < 0) {
-    send_resp(cfd, (uint32_t)(build_err ? build_err : EIO), 0, -1);
+    send_resp(cfd, (uint32_t)(build_err ? build_err : EIO), 0, -1, deadline);
     return;
   }
 
   if (cache_insert(cache, &key, mfd) != 0) {
-    send_resp(cfd, 0, key.length, mfd);
+    send_resp(cfd, 0, key.length, mfd, deadline);
     close(mfd);
     return;
   }
-  send_resp(cfd, 0, key.length, mfd);
+  send_resp(cfd, 0, key.length, mfd, deadline);
 }
 
-static uint64_t parse_u64(const char *s, uint64_t fallback) {
-  if (!s || !s[0]) return fallback;
+static int parse_u64(const char *s, uint64_t *out) {
+  if (!s || s[0] < '0' || s[0] > '9') return -1;
   char *end = NULL;
   errno = 0;
   unsigned long long v = strtoull(s, &end, 10);
-  if (errno != 0 || !end || *end != '\0') return fallback;
-  return (uint64_t)v;
+  if (errno != 0 || !end || *end != '\0') return -1;
+  *out = (uint64_t)v;
+  return 0;
+}
+
+static int safe_unlink_socket(const char *path) {
+  struct stat st;
+  if (lstat(path, &st) != 0) {
+    return errno == ENOENT ? 0 : -1;
+  }
+  if (!S_ISSOCK(st.st_mode)) {
+    errno = EEXIST;
+    return -1;
+  }
+  return unlink(path);
 }
 
 int main(int argc, char **argv) {
@@ -387,14 +468,19 @@ int main(int argc, char **argv) {
   pid_t parent_pid = 0;
   const char *sock_spec = NULL;
   for (int i = 1; i < argc; i++) {
+    uint64_t parsed = 0;
     if (!strcmp(argv[i], "--max-bytes") && i + 1 < argc) {
-      cache.max_bytes = parse_u64(argv[++i], cache.max_bytes);
+      if (parse_u64(argv[++i], &parsed) != 0) return 2;
+      cache.max_bytes = parsed;
     } else if (!strcmp(argv[i], "--max-entries") && i + 1 < argc) {
-      cache.max_entries = (size_t)parse_u64(argv[++i], cache.max_entries);
+      if (parse_u64(argv[++i], &parsed) != 0 || parsed > (uint64_t)SIZE_MAX) return 2;
+      cache.max_entries = (size_t)parsed;
     } else if (!strcmp(argv[i], "--max-entry-bytes") && i + 1 < argc) {
-      cache.max_entry_bytes = parse_u64(argv[++i], cache.max_entry_bytes);
+      if (parse_u64(argv[++i], &parsed) != 0) return 2;
+      cache.max_entry_bytes = parsed;
     } else if (!strcmp(argv[i], "--parent-pid") && i + 1 < argc) {
-      parent_pid = (pid_t)parse_u64(argv[++i], 0);
+      if (parse_u64(argv[++i], &parsed) != 0 || parsed == 0 || parsed > (uint64_t)INT_MAX) return 2;
+      parent_pid = (pid_t)parsed;
     } else if (argv[i][0] != '-') {
       sock_spec = argv[i];
     } else {
@@ -429,8 +515,11 @@ int main(int argc, char **argv) {
 
   mode_t old_mask = 0;
   if (is_path) {
+    if (safe_unlink_socket(sock_spec) != 0) {
+      close(lfd);
+      return 1;
+    }
     old_mask = umask(0077);
-    unlink(sock_spec);
   }
   if (bind(lfd, (struct sockaddr *)&addr, addr_len) != 0) {
     if (is_path) umask(old_mask);
@@ -443,15 +532,16 @@ int main(int argc, char **argv) {
   }
   if (listen(lfd, 64) != 0) {
     close(lfd);
-    if (is_path) unlink(sock_spec);
+    if (is_path) safe_unlink_socket(sock_spec);
     return 1;
   }
 
   long ps = sysconf(_SC_PAGESIZE);
   uint64_t page_size = ps > 0 ? (uint64_t)ps : 4096u;
+  uid_t self_uid = (uid_t)kernel_syscall(SYS_geteuid, 0, 0, 0, 0, 0);
 
   while (!g_stop) {
-    if (parent_pid > 0 && kill(parent_pid, 0) < 0 && errno == ESRCH) break;
+    if (parent_pid > 0 && kill(parent_pid, 0) < 0 && (errno == ESRCH || errno == EPERM)) break;
     struct pollfd pfd = {.fd = lfd, .events = POLLIN, .revents = 0};
     int r = poll(&pfd, 1, 1000);
     if (r < 0) {
@@ -460,20 +550,20 @@ int main(int argc, char **argv) {
     }
     if (r == 0) continue;
     for (;;) {
-      int cfd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
+      int cfd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
       if (cfd < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
         if (errno == EINTR) continue;
         g_stop = 1;
         break;
       }
-      handle_client(cfd, &cache, page_size);
+      handle_client(cfd, &cache, page_size, self_uid);
       close(cfd);
     }
   }
 
   cache_destroy(&cache);
   close(lfd);
-  if (is_path) unlink(sock_spec);
+  if (is_path) safe_unlink_socket(sock_spec);
   return 0;
 }

@@ -80,4 +80,15 @@ static inline int dd_noexec_fill_addr(const char *spec, struct sockaddr_un *addr
   return 0;
 }
 
+static inline int dd_noexec_bounds_ok(uint64_t file_size, uint64_t offset, uint64_t length, uint64_t page_size) {
+  if (page_size == 0 || (page_size & (page_size - 1u)) != 0) return 0;
+  if (file_size == 0 || length == 0) return 0;
+  if ((offset & (page_size - 1u)) != 0 || (length & (page_size - 1u)) != 0) return 0;
+  if (file_size > UINT64_MAX - (page_size - 1u)) return 0;
+  uint64_t aligned_file = (file_size + (page_size - 1u)) & ~(page_size - 1u);
+  if (offset >= file_size || length > aligned_file - offset) return 0;
+  if (length > (uint64_t)INT64_MAX || offset > (uint64_t)INT64_MAX - length) return 0;
+  return 1;
+}
+
 #endif

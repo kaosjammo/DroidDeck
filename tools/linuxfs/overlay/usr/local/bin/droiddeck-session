@@ -1160,7 +1160,7 @@ if [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_ANDROID_CLIPBOARD:-}" ] && [ -x /usr
 fi
 
 if [ -z "${DROIDDECK_NOEXEC_CACHE_SOCK:-}" ] && [ -x /usr/local/bin/droiddeck-noexec-cache ]; then
-  _dd_noexec_sock="${XDG_RUNTIME_DIR:-/tmp}/dd-noexec-$$.sock"
+  _dd_noexec_sock="@dd-noexec-$$"
   export DROIDDECK_NOEXEC_CACHE_SOCK="$_dd_noexec_sock"
   dd_spawn /usr/local/bin/droiddeck-noexec-cache --parent-pid "$$" "$_dd_noexec_sock"
 fi

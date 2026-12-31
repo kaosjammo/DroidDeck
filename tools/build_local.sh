@@ -258,7 +258,7 @@ else
         '
 
     . "${repo_root}/tools/linuxfs/debian-image.env"
-    x86_key=$(inputs_hash "$DEBIAN_IMAGE" tools/linuxfs/build-x86-preloads.sh tools/linuxfs/preload tools/linuxfs/fex \
+    x86_key=$(inputs_hash "$DEBIAN_IMAGE" tools/linuxfs/build-x86-preloads.sh tools/linuxfs/noexec-cache tools/linuxfs/preload tools/linuxfs/fex \
         app/src/main/cpp/fakeinput_steam.cpp)
     x86_stage="${staging_dir}/x86-preloads"
     if restore_step x86-preloads "${x86_key}" "${linuxfs_dir}"; then :; else
