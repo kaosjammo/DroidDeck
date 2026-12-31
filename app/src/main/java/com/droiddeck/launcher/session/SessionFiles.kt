@@ -207,6 +207,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
             "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
             "usr/local/bin/droiddeck-log-writer" to "usr/local/bin/droiddeck-log-writer",
+            "usr/local/bin/droiddeck-noexec-cache" to "usr/local/bin/droiddeck-noexec-cache",
             "usr/local/bin/droiddeck-desktop-clipboard" to "usr/local/bin/droiddeck-desktop-clipboard",
             "usr/local/bin/droiddeck-text-input" to "usr/local/bin/droiddeck-text-input",
             "usr/local/bin/droiddeck-steam-ime" to "usr/local/bin/droiddeck-steam-ime",

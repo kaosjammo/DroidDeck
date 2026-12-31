@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -10,10 +11,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/uio.h>
+#include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "../noexec-cache/noexec_cache.h"
 
 #if defined(__aarch64__) || defined(NOEXEC_TEST)
 
@@ -47,6 +55,14 @@ static int (*real_sigaction)(int, const struct sigaction *, struct sigaction *);
 struct span {
   uintptr_t lo, hi;
   int prot;
+};
+
+struct backing_file {
+  int valid;
+  uint64_t dev;
+  uint64_t ino;
+  uint64_t file_off;
+  char path[PATH_MAX];
 };
 
 #define RECENT_COPIES 64
@@ -191,12 +207,209 @@ static int held(int prot, int guarded) {
   return guarded ? (prot | PROT_READ) & ~PROT_WRITE : prot | PROT_READ;
 }
 
-static size_t private_range(uintptr_t start, uintptr_t end, struct span *spans, size_t cap) {
+// Raw syscalls bypass libddsession.so hooks on socket/connect/sendmsg/recvmsg/open/close.
+static inline int raw_open_ro(const char *path) {
+  return (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
+}
+
+static inline void raw_close(int fd) {
+  if (fd >= 0) syscall(SYS_close, fd);
+}
+
+static int64_t monotonic_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int wait_fd(int fd, short events, int64_t deadline_ms) {
+  for (;;) {
+    int64_t rem = deadline_ms - monotonic_ms();
+    if (rem <= 0) return -1;
+    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
+    struct timespec ts = {.tv_sec = rem / 1000, .tv_nsec = (rem % 1000) * 1000000};
+    long r = syscall(SYS_ppoll, &pfd, (size_t)1, &ts, NULL, (size_t)8);
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (r == 0) return -1;
+    if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
+    if (pfd.revents & (events | POLLHUP)) return 0;
+  }
+}
+
+static int cache_sock_configured(void) {
+  const char *spec = getenv(DD_NOEXEC_CACHE_ENV);
+  return spec && spec[0] != '\0';
+}
+
+static int request_cached_memfd(int src_fd, const struct stat *st, uint64_t file_off, size_t size) {
+  int saved_err = errno;
+  const char *spec = getenv(DD_NOEXEC_CACHE_ENV);
+  if (!spec || !spec[0] || src_fd < 0 || !st || size == 0) {
+    errno = saved_err;
+    return -1;
+  }
+
+  struct sockaddr_un addr;
+  socklen_t addr_len = 0;
+  if (dd_noexec_fill_addr(spec, &addr, &addr_len) != 0) {
+    errno = saved_err;
+    return -1;
+  }
+
+  int sfd = (int)syscall(SYS_socket, AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+  if (sfd < 0) {
+    errno = saved_err;
+    return -1;
+  }
+
+  int64_t deadline = monotonic_ms() + DD_NOEXEC_TIMEOUT_MS;
+  if (syscall(SYS_connect, sfd, &addr, addr_len) != 0) {
+    if (errno != EINPROGRESS || wait_fd(sfd, POLLOUT, deadline) != 0) {
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    int so_err = 0;
+    socklen_t so_len = sizeof so_err;
+    if (syscall(SYS_getsockopt, sfd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+  }
+
+  struct dd_noexec_req req = {
+    .magic = DD_NOEXEC_MAGIC,
+    .version = DD_NOEXEC_VERSION,
+    .dev = (uint64_t)st->st_dev,
+    .ino = (uint64_t)st->st_ino,
+    .file_size = (uint64_t)st->st_size,
+    .mtime_sec = (int64_t)st->st_mtim.tv_sec,
+    .mtime_nsec = (int64_t)st->st_mtim.tv_nsec,
+    .offset = file_off,
+    .length = (uint64_t)size,
+  };
+
+  const unsigned char *src = (const unsigned char *)&req;
+  size_t sent = 0;
+  int attach_fd = 1;
+  while (sent < sizeof req) {
+    struct iovec iov = {(void *)(src + sent), sizeof req - sent};
+    struct msghdr msg;
+    union {
+      char buf[CMSG_SPACE(sizeof(int))];
+      struct cmsghdr align;
+    } cbuf;
+    memset(&msg, 0, sizeof msg);
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (attach_fd) {
+      memset(cbuf.buf, 0, sizeof cbuf.buf);
+      msg.msg_control = cbuf.buf;
+      msg.msg_controllen = CMSG_SPACE(sizeof(int));
+      struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+      cm->cmsg_level = SOL_SOCKET;
+      cm->cmsg_type = SCM_RIGHTS;
+      cm->cmsg_len = CMSG_LEN(sizeof(int));
+      memcpy(CMSG_DATA(cm), &src_fd, sizeof(int));
+    }
+    ssize_t n = (ssize_t)syscall(SYS_sendmsg, sfd, &msg, MSG_NOSIGNAL);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_fd(sfd, POLLOUT, deadline) == 0) continue;
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    if (n == 0) {
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    attach_fd = 0;
+    sent += (size_t)n;
+  }
+
+  struct dd_noexec_resp resp;
+  unsigned char *dst = (unsigned char *)&resp;
+  size_t got = 0;
+  int mfd = -1;
+  union {
+    char buf[CMSG_SPACE(sizeof(int) * 4)];
+    struct cmsghdr align;
+  } rbuf;
+
+  while (got < sizeof resp) {
+    struct iovec iov = {dst + got, sizeof resp - got};
+    struct msghdr msg;
+    memset(&msg, 0, sizeof msg);
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = rbuf.buf;
+    msg.msg_controllen = sizeof rbuf.buf;
+    ssize_t n = (ssize_t)syscall(SYS_recvmsg, sfd, &msg, MSG_CMSG_CLOEXEC);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      if ((errno == EAGAIN || errno == EWOULDBLOCK) && wait_fd(sfd, POLLIN, deadline) == 0) continue;
+      raw_close(mfd);
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    if (n == 0) {
+      raw_close(mfd);
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm; cm = CMSG_NXTHDR(&msg, cm)) {
+      if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) {
+        size_t payload = cm->cmsg_len > CMSG_LEN(0) ? cm->cmsg_len - CMSG_LEN(0) : 0;
+        size_t nfds = payload / sizeof(int);
+        int *fds = (int *)CMSG_DATA(cm);
+        for (size_t i = 0; i < nfds; i++) {
+          if (mfd < 0) mfd = fds[i];
+          else raw_close(fds[i]);
+        }
+      }
+    }
+    if (msg.msg_flags & MSG_CTRUNC) {
+      raw_close(mfd);
+      raw_close(sfd);
+      errno = saved_err;
+      return -1;
+    }
+    got += (size_t)n;
+  }
+  raw_close(sfd);
+
+  if (resp.magic != DD_NOEXEC_MAGIC || resp.status != 0 || resp.length != (uint64_t)size || mfd < 0) {
+    raw_close(mfd);
+    errno = saved_err;
+    return -1;
+  }
+  struct stat mst;
+  int seals = fcntl(mfd, F_GET_SEALS);
+  if (fstat(mfd, &mst) != 0 || (uint64_t)mst.st_size != (uint64_t)size || seals < 0 ||
+      (seals & DD_NOEXEC_REQUIRED_SEALS) != DD_NOEXEC_REQUIRED_SEALS) {
+    raw_close(mfd);
+    errno = saved_err;
+    return -1;
+  }
+  errno = saved_err;
+  return mfd;
+}
+
+static size_t private_range(uintptr_t start, uintptr_t end, struct span *spans, size_t cap, struct backing_file *backing) {
   char buf[4096];
   size_t used = 0, count = 0;
   uintptr_t covered = start;
   int file_backed = 0;
-  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  if (backing) backing->valid = 0;
+  int fd = raw_open_ro("/proc/self/maps");
   if (fd < 0) return 0;
   for (;;) {
     if (used >= sizeof buf - 1) used = 0;
@@ -210,33 +423,58 @@ static size_t private_range(uintptr_t start, uintptr_t end, struct span *spans, 
       char *p = line;
       uintptr_t lo = strtoull(p, &p, 16), hi = strtoull(p + 1, &p, 16);
       char perms[5] = {0};
-      int inode = 0;
+      uint64_t vma_off = 0, dev = 0, ino = 0;
+      const char *path = NULL;
       if (*p == ' ') {
         memcpy(perms, p + 1, 4);
         char *field = p + 5;
-        strtoull(field, &field, 16);
-        inode = *field && (field = strchr(field + 1, ' ')) && strtoull(field, NULL, 10);
+        vma_off = strtoull(field, &field, 16);
+        while (*field == ' ') field++;
+        unsigned long maj = strtoul(field, &field, 16);
+        unsigned long min = 0;
+        if (*field == ':') min = strtoul(field + 1, &field, 16);
+        dev = (uint64_t)makedev(maj, min);
+        while (*field == ' ') field++;
+        ino = strtoull(field, &field, 10);
+        while (*field == ' ' || *field == '\t') field++;
+        if (*field) path = field;
       }
       line = nl + 1;
       if (hi <= covered || lo >= end) continue;
       if (lo > covered || perms[3] != 'p' || count == cap) {
-        close(fd);
+        raw_close(fd);
+        if (backing) backing->valid = 0;
         return 0;
       }
       spans[count].lo = covered;
       spans[count].hi = hi < end ? hi : end;
-      file_backed |= inode;
+      file_backed |= (ino != 0);
       spans[count].prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) | (perms[2] == 'x' ? PROT_EXEC : 0);
+      if (backing && count == 0 && ino != 0 && path && path[0] == '/' &&
+          strncmp(path, "/memfd:", 7) != 0 && !strstr(path, " (deleted)")) {
+        size_t plen = strlen(path);
+        if (plen < sizeof backing->path) {
+          backing->dev = dev;
+          backing->ino = ino;
+          backing->file_off = vma_off + (uint64_t)(covered - lo);
+          memcpy(backing->path, path, plen + 1);
+          backing->valid = 1;
+        }
+      } else if (backing && count > 0) {
+        backing->valid = 0;
+      }
       covered = spans[count++].hi;
       if (covered >= end) {
-        close(fd);
+        raw_close(fd);
+        if (backing && count != 1) backing->valid = 0;
         return file_backed ? count : 0;
       }
     }
     used = strlen(line);
     memmove(buf, line, used);
   }
-  close(fd);
+  raw_close(fd);
+  if (backing) backing->valid = 0;
   return 0;
 }
 
@@ -245,17 +483,71 @@ static void restore(const struct span *spans, size_t count, int guarded) {
     if (held(spans[i].prot, guarded) != spans[i].prot) real_mprotect((void *)spans[i].lo, spans[i].hi - spans[i].lo, spans[i].prot);
 }
 
+static int fetch_cached_for_backing(const struct backing_file *backing, size_t size) {
+  int file_fd = raw_open_ro(backing->path);
+  if (file_fd < 0) return -1;
+  struct stat st;
+  int mfd = -1;
+  if (fstat(file_fd, &st) == 0 && S_ISREG(st.st_mode) &&
+      (uint64_t)st.st_dev == backing->dev && (uint64_t)st.st_ino == backing->ino) {
+    mfd = request_cached_memfd(file_fd, &st, backing->file_off, size);
+  }
+  raw_close(file_fd);
+  return mfd;
+}
+
+static int replace_shared(void *addr, size_t size, int prot, const struct span *spans, size_t count, int guarded, int mfd, int *mismatch) {
+  size_t opened = 0;
+  *mismatch = 0;
+  void *ref = mmap(NULL, size, PROT_READ, MAP_PRIVATE, mfd, 0);
+  if (ref == MAP_FAILED) {
+    *mismatch = 1;
+    return -1;
+  }
+  while (opened < count && (held(spans[opened].prot, guarded) == spans[opened].prot ||
+                            !real_mprotect((void *)spans[opened].lo, spans[opened].hi - spans[opened].lo, held(spans[opened].prot, guarded))))
+    opened++;
+  if (opened < count) {
+    restore(spans, opened, guarded);
+    munmap(ref, size);
+    *mismatch = 1;
+    return -1;
+  }
+  // Verify the live private mapping has no dirty COW modifications (e.g. PE relocations)
+  // before swapping it for the shared sealed memfd.
+  unsigned char chunk[16384];
+  size_t off = 0;
+  while (off < size) {
+    size_t want = sizeof chunk;
+    if (size - off < want) want = size - off;
+    struct iovec local = {chunk, want};
+    struct iovec remote = {(unsigned char *)addr + off, want};
+    if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)want ||
+        memcmp(chunk, (const unsigned char *)ref + off, want) != 0) {
+      restore(spans, opened, guarded);
+      munmap(ref, size);
+      *mismatch = 1;
+      return -1;
+    }
+    off += want;
+  }
+  int result = mmap(addr, size, prot, MAP_PRIVATE | MAP_FIXED, mfd, 0) == addr ? 0 : -1;
+  if (result) restore(spans, count, guarded);
+  munmap(ref, size);
+  return result;
+}
+
 static int replace(void *addr, size_t size, int prot, const struct span *spans, size_t count, int guarded) {
   size_t opened = 0;
   int fd = memfd_create("noexec-image", MFD_CLOEXEC);
   if (fd < 0) return -1;
   if (ftruncate(fd, (off_t)size)) {
-    close(fd);
+    raw_close(fd);
     return -1;
   }
   void *copy = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if (copy == MAP_FAILED) {
-    close(fd);
+    raw_close(fd);
     return -1;
   }
   while (opened < count && (held(spans[opened].prot, guarded) == spans[opened].prot ||
@@ -265,13 +557,13 @@ static int replace(void *addr, size_t size, int prot, const struct span *spans, 
   if (opened < count || process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != (ssize_t)size || real_mprotect(copy, size, prot)) {
     restore(spans, opened, guarded);
     munmap(copy, size);
-    close(fd);
+    raw_close(fd);
     return -1;
   }
   int result = mmap(addr, size, prot, MAP_PRIVATE | MAP_FIXED, fd, 0) == addr ? 0 : -1;
   if (result) restore(spans, count, guarded);
   munmap(copy, size);
-  close(fd);
+  raw_close(fd);
   return result;
 }
 
@@ -279,13 +571,26 @@ static int copy_to_anonymous(void *addr, size_t len, int prot) {
   uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
   uintptr_t start = (uintptr_t)addr, end = (start + len + page - 1) & ~(page - 1);
   struct span spans[64];
+  struct backing_file pre_backing, live_backing;
   struct sigaction current;
   size_t count = 0;
   uint64_t saved;
   if (start & (page - 1) || end <= start) return -1;
+
+  int cached_fd = -1;
+  pre_backing.valid = 0;
+  if (!(prot & PROT_WRITE) && cache_sock_configured()) {
+    struct span pre_spans[4];
+    size_t pre_count = private_range(start, end, pre_spans, 4, &pre_backing);
+    if (pre_count == 1 && pre_backing.valid) {
+      cached_fd = fetch_cached_for_backing(&pre_backing, end - start);
+    }
+  }
+
   guard_enter(&saved);
-  if (!(count = private_range(start, end, spans, sizeof spans / sizeof *spans))) {
+  if (!(count = private_range(start, end, spans, sizeof spans / sizeof *spans, &live_backing))) {
     guard_leave(&saved);
+    raw_close(cached_fd);
     return -1;
   }
   int guarded = guarding() || (!real_sigaction(SIGSEGV, NULL, &current) && !guard(&current, NULL));
@@ -296,13 +601,60 @@ static int copy_to_anonymous(void *addr, size_t len, int prot) {
     atomic_store(&recent[slot].hi, end);
     atomic_store(&copying, slot + 1);
   }
-  int result = replace(addr, end - start, prot, spans, count, guarded);
+  int result = -1;
+  int use_shared = cached_fd >= 0 && count == 1 && live_backing.valid &&
+                   live_backing.dev == pre_backing.dev && live_backing.ino == pre_backing.ino &&
+                   live_backing.file_off == pre_backing.file_off;
+  if (use_shared) {
+    int mismatch = 0;
+    result = replace_shared(addr, end - start, prot, spans, count, guarded, cached_fd, &mismatch);
+    if (result && mismatch) {
+      result = replace(addr, end - start, prot, spans, count, guarded);
+    }
+  } else {
+    result = replace(addr, end - start, prot, spans, count, guarded);
+  }
   if (guarded) {
     atomic_store(&copying, 0);
     syscall(SYS_futex, &copying, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
   }
   guard_leave(&saved);
+  raw_close(cached_fd);
   return result;
+}
+
+__attribute__((visibility("hidden"))) void *dd_noexec_mmap_cached(
+    void *addr, size_t len, int prot, int flags, int fd, off64_t off,
+    void *(*real)(void *, size_t, int, int, int, off64_t)) {
+  int error = errno;
+  if ((error != EACCES && error != EPERM) || !(prot & PROT_EXEC) || (prot & PROT_WRITE) ||
+      !(flags & MAP_PRIVATE) || (flags & MAP_ANONYMOUS) || fd < 0 || off < 0 || len == 0 ||
+      in_fex() || !cache_sock_configured()) {
+    errno = error;
+    return MAP_FAILED;
+  }
+  long ps = sysconf(_SC_PAGESIZE);
+  size_t page = ps > 0 ? (size_t)ps : 4096u;
+  if (((uint64_t)off & (page - 1u)) != 0 || len > SIZE_MAX - (page - 1u)) {
+    errno = error;
+    return MAP_FAILED;
+  }
+  size_t aligned_len = (len + page - 1u) & ~(page - 1u);
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    errno = error;
+    return MAP_FAILED;
+  }
+  int mfd = request_cached_memfd(fd, &st, (uint64_t)off, aligned_len);
+  if (mfd < 0) {
+    errno = error;
+    return MAP_FAILED;
+  }
+  void *p = real(addr, len, prot, flags, mfd, 0);
+  int map_err = errno;
+  raw_close(mfd);
+  if (p == MAP_FAILED) errno = map_err ? map_err : error;
+  return p;
 }
 
 static uint64_t fork_saved;
@@ -356,6 +708,13 @@ int mprotect(void *addr, size_t len, int prot) {
 __attribute__((visibility("hidden"))) int dd_noexec_retry(int prot, int flags, int fd) {
   (void)prot, (void)flags, (void)fd;
   return 0;
+}
+
+__attribute__((visibility("hidden"))) void *dd_noexec_mmap_cached(
+    void *addr, size_t len, int prot, int flags, int fd, off64_t off,
+    void *(*real)(void *, size_t, int, int, int, off64_t)) {
+  (void)addr, (void)len, (void)prot, (void)flags, (void)fd, (void)off, (void)real;
+  return MAP_FAILED;
 }
 
 __attribute__((visibility("hidden"))) int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old) {

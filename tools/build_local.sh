@@ -235,6 +235,8 @@ else
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-clipboard"
             aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-log-writer" tools/linuxfs/log-writer/log_writer.c
             aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-log-writer"
+            aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$d/usr/local/bin/droiddeck-noexec-cache" tools/linuxfs/noexec-cache/noexec_cache.c
+            aarch64-linux-gnu-strip --strip-unneeded "$d/usr/local/bin/droiddeck-noexec-cache"
             for script in tools/linuxfs/overlay/usr/local/bin/droiddeck-* tools/linuxfs/overlay/usr/local/bin/steam-compatibility; do
                 put "$script" "$d/usr/local/bin/$(basename "$script")"
             done
