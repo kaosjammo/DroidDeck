@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "hex_baseline_tag": "v0.4.0",
+  "hex_baseline_commit": "c5a34b6",
+  "dxvk_version": "3.2.1",
+  "workloads": [
+    {
+      "id": "7zip-2409-lzma2",
+      "category": "cpu-compression",
+      "arch": "x86_64",
+      "reference_arch": "aarch64",
+      "license": "LGPL-2.1-or-later / BSD-3-Clause",
+      "artifacts": [
+        {
+          "name": "7z2409-x64.exe",
+          "url": "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-x64.exe",
+          "sha256": "bdd1a33de78618d16ee4ce148b849932c05d0015491c34887846d431d29f308e",
+          "size_bytes": 1637343
+        },
+        {
+          "name": "7z2409-arm64.exe",
+          "url": "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-arm64.exe",
+          "sha256": "bc7b3a18f218f4916e1c4996751468f96e46eb7e97e91e8c1553d74793037f1a",
+          "size_bytes": 1580077
+        }
+      ],
+      "verification": "sha256-archive-and-roundtrip-parity",
+      "stresses": ["lzma2-range-coder", "large-dictionary-pss", "multithreaded-sync"]
+    },
+    {
+      "id": "ffmpeg-9.1-decode-transcode",
+      "category": "cpu-simd-media",
+      "arch": "x86_64",
+      "reference_arch": "host-native",
+      "license": "GPL-3.0-or-later",
+      "artifacts": [
+        {
+          "name": "ffmpeg-9.1-essentials_build.7z",
+          "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z",
+          "sha256": "835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c",
+          "size_bytes": 36671021
+        }
+      ],
+      "verification": "ffmpeg-framehash-exact-parity",
+      "stresses": ["avx2-fma3-asm", "ssse3-sse42-asm", "cpuid-dispatch", "unaligned-simd", "winpthreads"]
+    },
+    {
+      "id": "dxvk-3.2.1-d3d11-qual",
+      "category": "3d-dxvk-d3d11",
+      "arch": "x86_64",
+      "reference_arch": "aarch64",
+      "license": "MIT / Zlib",
+      "artifacts": [
+        {
+          "name": "dxvk-3.2.1.tar.gz",
+          "url": "https://github.com/doitsujin/dxvk/releases/download/v3.2.1/dxvk-3.2.1.tar.gz",
+          "sha256": "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c",
+          "size_bytes": 18671440
+        }
+      ],
+      "source_workload": "triwizard/workloads/dxvk_d3d11_qual.c",
+      "verification": "hlsl-bytecode-crc-smc-crc-framebuffer-crc",
+      "stresses": ["d3dcompiler-hlsl5", "dxvk-dxbc-to-spirv-stutter", "virtualprotect-smc", "arm64ec-com-vtable", "frame-pacing-p50-p95-p99"]
+    },
+    {
+      "id": "vulkan-win64-qual",
+      "category": "3d-vulkan-compute",
+      "arch": "x86_64",
+      "reference_arch": "aarch64",
+      "license": "MIT",
+      "artifacts": [],
+      "source_workload": "triwizard/workloads/vulkan_win64_qual.c",
+      "verification": "spirv-compute-vs-cpu-oracle-crc",
+      "stresses": ["winevulkan-arm64ec-thunks", "spirv-pipeline-creation", "command-recording-pacing"]
+    }
+  ]
+}
