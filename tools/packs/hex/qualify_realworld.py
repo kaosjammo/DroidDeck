@@ -138,10 +138,10 @@ def format_android_plan(manifest, *, hex_dll_placeholder="<path/to/hex.dll>", vk
     lines.extend(
         [
             "",
-            "4. Package HEX addon pack for DroidDeck-HEX in-app Turnip+DXVK launch:",
+            "4. Package HEX addon pack for DroidDeck-HEX in-app Mali-G710 + DXVK launch:",
             f"   ./tools/packs/hex/build-pack.sh {hex_dll_placeholder}",
-            "   (Note: HEX v0.4.0 on non-LSE2 silicon requires HEX_V2_INLINE_IBC=0 until",
-            "    the wine.rs:288 misalign_healed <-> inline-IBC invalidation bug is fixed.)",
+            "   (Note: HEX v0.4.0 on non-LSE2 silicon has a latent wine.rs:288",
+            "    misalign_healed <-> inline-IBC invalidation bug; set HEX_V2_INLINE_IBC=0 if hit.)",
         ]
     )
     return "\n".join(lines)
